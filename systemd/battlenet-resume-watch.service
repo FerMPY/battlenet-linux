@@ -1,0 +1,12 @@
+[Unit]
+Description=Restart Battle.net after a long suspend (stale login connection)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=@BIN@/battlenet-resume-watch.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

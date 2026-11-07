@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Battle.net (Wayland HDR)
+Comment=Battle.net through umu-run with native Wayland and HDR
+Exec=@BIN@/battlenet-hdr.sh
+Icon=@ICON@
+Terminal=false
+Categories=Game;
+StartupNotify=false

@@ -1,0 +1,88 @@
+# battlenet-linux
+
+Run Battle.net (World of Warcraft, Warcraft III: Reforged, StarCraft II) on Linux with
+[umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) + GE-Proton, Wine's native
+Wayland driver and HDR. No Lutris, no Steam. Includes fixes for every problem I hit while
+running it day to day, each explained in [docs/troubleshooting.md](docs/troubleshooting.md).
+
+| Piece | What it does |
+|---|---|
+| `bin/battlenet-hdr.sh` | Launcher. Sets up Proton (Wayland, HDR, monitor, obs-vkcapture), clears dead sessions so a click never hangs, fixes read-only game files, syncs WoW HDR brightness, optionally pins CPUs, then `umu-run`s Battle.net. |
+| `bin/battlenet-resume-watch.sh` + user service | After a long suspend, restarts Battle.net (its login connection goes stale under Wine). Only notifies if a game is open. |
+| `bin/wine-sd-fix.py` | Strips stale Wine security descriptors (`user.wine.sd` xattr) that make files flip to read-only, so WoW addon settings and Config.wtf actually save. |
+| `bin/wow-hdr-sync.py` | Pins WoW's HDR paper-white / peak nits to what KDE uses, so HDR doesn't look dark. |
+| `install.sh` | Installs all of the above for the current user. |
+
+Tested on Nobara (Fedora 44), KDE Plasma 6 Wayland, AMD RX 9070 XT, GE-Proton11-7, WoW Forever /
+Classic, Warcraft III: Reforged.
+
+## Requirements
+
+- `umu-run` (Fedora/Nobara: `sudo dnf install umu-launcher`)
+- GE-Proton in `~/.local/share/Steam/compatibilitytools.d/` (ProtonUp-Qt), or set
+  `PROTONPATH=GE-Proton` in the config and umu downloads it. GE-Proton 11-7 or newer is needed for
+  the Warcraft III login fix.
+- `python3`, `gdbus` (glib2), `systemd --user`
+- Optional: `kscreen-doctor` (KDE) for the HDR brightness sync, `nm-online`, `notify-send`
+
+## Install
+
+```sh
+git clone <this repo> ~/battlenet-linux
+cd ~/battlenet-linux
+./install.sh            # symlinks into ~/.local/bin, so `git pull` updates the install
+```
+
+Then edit `~/.config/battlenet-linux/config` (prefix path, monitor name from `kscreen-doctor -o`,
+HDR on/off, CPU pinning). Every value can also be overridden from the environment for a single
+launch: `PROTON_ENABLE_HDR=0 battlenet-hdr.sh`.
+
+Options: `--copy` (copy instead of symlink), `--no-enable` (don't start the resume watcher).
+Existing files are moved to `*.bak-YYYY-MM-DD` before being replaced.
+
+## Prefix setup (new machine)
+
+1. Download `Battle.net-Setup.exe` from blizzard.com.
+2. Create the prefix by running the installer through umu:
+   ```sh
+   WINEPREFIX=~/Games/battlenet GAMEID=umu-default \
+   PROTONPATH=~/.local/share/Steam/compatibilitytools.d/GE-Proton11-7-x86_64 \
+     umu-run ~/Downloads/Battle.net-Setup.exe
+   ```
+3. Optional, for a HiDPI screen: make Battle.net render at 150 %: set `LogPixels` to 144
+   (`dword:00000090`) under `HKCU\Control Panel\Desktop` with `umu-run regedit` (same env as above).
+4. From now on start it with the **Battle.net (Wayland HDR)** menu entry or `battlenet-hdr.sh`.
+
+**Moving existing game installs in** (from another prefix, Windows disk, or a backup) instead of
+downloading again:
+
+- Move the game folders to the same paths inside the new prefix's `drive_c`, then use
+  *Locate the game* in Battle.net. Copying the old prefix's `ProgramData/Battle.net/Agent/product.db`
+  also works and makes Battle.net show them as installed right away.
+- Copy saves from the old prefix's `users/<name>/Documents` to `users/steamuser/Documents`.
+- The launcher's read-only guard cleans up the moved files' old security descriptors on first
+  launch (see troubleshooting: *settings don't save*).
+
+**Don't** launch this prefix through Lutris: it re-links ~90 d3dcompiler/d3dx DLLs to its own
+runtime on every launch, which breaks Warcraft III.
+
+## Uninstall
+
+```sh
+systemctl --user disable --now battlenet-resume-watch.service
+rm ~/.config/systemd/user/battlenet-resume-watch.service ~/.local/share/applications/battlenet-hdr.desktop
+rm ~/.local/bin/{battlenet-common.sh,battlenet-hdr.sh,battlenet-resume-watch.sh,wine-sd-fix.py,wow-hdr-sync.py}
+rm -r ~/.config/battlenet-linux     # the prefix in ~/Games/battlenet is left alone
+```
+
+## Debugging
+
+```sh
+systemctl --user list-units 'app-battlenet*'          # launcher sessions
+journalctl --user -u 'app-battlenet*' -e               # launcher output (wine-sd-fix, hdr sync)
+journalctl --user -u battlenet-resume-watch -e         # resume watcher decisions
+battlenet-resume-watch.sh --handle-resume 9999         # force the post-sleep restart once
+```
+
+Battle.net logs: `<prefix>/drive_c/users/steamuser/AppData/Local/Battle.net/Logs/`,
+Agent logs: `<prefix>/drive_c/ProgramData/Battle.net/Agent/Agent.*/Logs/`.

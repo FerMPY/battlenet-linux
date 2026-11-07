@@ -1,0 +1,60 @@
+# Shared by battlenet-hdr.sh and battlenet-resume-watch.sh (sourced, not run).
+
+BNL_BIN_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+BNL_CONFIG="${BNL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/battlenet-linux/config}"
+# shellcheck source=/dev/null
+[ -f "$BNL_CONFIG" ] && . "$BNL_CONFIG"
+
+: "${WINEPREFIX:=$HOME/Games/battlenet}"
+: "${PROTON_ENABLE_WAYLAND:=1}"
+: "${PROTON_ENABLE_HDR:=1}"
+: "${BNET_RESUME_MIN_GAP:=180}"
+if [ -z "${PROTONPATH:-}" ]; then
+    # Newest GE-Proton installed for Steam; umu also accepts PROTONPATH=GE-Proton (auto-download).
+    PROTONPATH=$(ls -1d "$HOME"/.local/share/Steam/compatibilitytools.d/GE-Proton* 2>/dev/null | sort -V | tail -1)
+    : "${PROTONPATH:=GE-Proton}"
+fi
+export WINEPREFIX PROTONPATH PROTON_ENABLE_WAYLAND PROTON_ENABLE_HDR
+
+BNET_EXE="$WINEPREFIX/drive_c/Program Files (x86)/Battle.net/Battle.net Launcher.exe"
+
+# Process patterns are anchored on how Wine processes look in ps ("C:\..." or
+# "C:/..."), so a shell or script whose command line merely contains the exe
+# name (an install script, a grep, a wait loop) can never match.
+BNL_PAT_CLIENT='^[A-Za-z]:[\\/].*Battle\.net\.exe'
+BNL_PAT_GAME='^[A-Za-z]:[\\/].*(Wow[A-Z]*|Warcraft III|SC2_x64)\.exe'
+BNL_PAT_UMU='^[^ ]*python[^ ]*( -[^ ]+)* [^ ]*umu-run .*Battle\.net Launcher\.exe'
+
+# wineserver PIDs belonging to this prefix only (other Proton games keep theirs).
+bnl_wineservers() {
+    # umu sets STEAM_COMPAT_DATA_PATH=<prefix> and WINEPREFIX=<prefix>/pfx/ (a symlink).
+    local pid re
+    re=$(printf '%s' "${WINEPREFIX%/}" | sed 's/[][\.*^$(){}+?|]/\\&/g')
+    for pid in $(pgrep -f '/wineserver( |$)'); do
+        tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null \
+            | grep -qxE "(STEAM_COMPAT_DATA_PATH|WINEPREFIX)=$re(/pfx)?/?" && echo "$pid"
+    done
+}
+
+bnl_notify() {
+    command -v notify-send >/dev/null && notify-send -a Battle.net "Battle.net" "$1" 2>/dev/null
+    echo "$1"
+}
+
+# Active launcher units (KDE menu: app-battlenet\x2dhdr@<id>.service; ours: app-battlenet-hdr-<ts>.service).
+bnl_units() {
+    systemctl --user list-units --plain --no-legend --state=active,activating 'app-battlenet*' 2>/dev/null \
+        | awk '$1 ~ /\.service$/ {print $1}'
+}
+
+# Directories Battle.net / the games write into, used by the read-only guard.
+bnl_game_dirs() {
+    local c="$WINEPREFIX/drive_c" d
+    for d in "Program Files/World of Warcraft" "Program Files (x86)/World of Warcraft" \
+             "Program Files (x86)/Warcraft III" "Program Files/Warcraft III" \
+             "Program Files/Warcraft III (Legacy)" "Program Files (x86)/Warcraft III (Legacy)" \
+             "Program Files/StarCraft II" "Program Files (x86)/StarCraft II" \
+             "Program Files (x86)/Battle.net" "ProgramData/Battle.net"; do
+        [ -d "$c/$d" ] && printf '%s\n' "$c/$d"
+    done
+}

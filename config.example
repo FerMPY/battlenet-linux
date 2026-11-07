@@ -1,0 +1,37 @@
+# battlenet-linux config: copied to ~/.config/battlenet-linux/config by install.sh.
+# Sourced by bash. Keep the ${VAR:-default} form so a value can still be
+# overridden from the environment for a single launch, e.g.
+#   PROTON_ENABLE_HDR=0 battlenet-hdr.sh
+
+# Wine prefix that holds Battle.net (created by the Battle.net installer via umu-run).
+WINEPREFIX="${WINEPREFIX:-$HOME/Games/battlenet}"
+
+# Proton build. Empty = newest GE-Proton* in ~/.local/share/Steam/compatibilitytools.d,
+# or "GE-Proton" to let umu download the latest one.
+PROTONPATH="${PROTONPATH:-}"
+
+# Wine's native Wayland driver and HDR passthrough (set to 0 on X11 / SDR monitors).
+PROTON_ENABLE_WAYLAND="${PROTON_ENABLE_WAYLAND:-1}"
+PROTON_ENABLE_HDR="${PROTON_ENABLE_HDR:-1}"
+
+# Monitor Wine treats as primary (Wayland output name, see `kscreen-doctor -o`).
+# Empty = Proton picks. Also used as the output for the WoW HDR brightness sync.
+PROTON_WAYLAND_MONITOR="${PROTON_WAYLAND_MONITOR:-}"
+
+# Fixed HDR nits for WoW instead of reading them from KDE (needed on non-KDE desktops).
+#WOW_HDR_PAPER_NITS=203
+#WOW_HDR_PEAK_NITS=1000
+#export WOW_HDR_PAPER_NITS WOW_HDR_PEAK_NITS
+
+# Pin Battle.net + games to these CPUs (taskset list), e.g. one CCD of a dual-CCD Ryzen.
+# Empty = no pinning.
+BNET_CPUS="${BNET_CPUS:-}"
+
+# obs-vkcapture support for OBS "Game Capture" (harmless when OBS is closed). Empty = off.
+OBS_VKCAPTURE="${OBS_VKCAPTURE:-1}"
+
+# Frametime overlay. Empty = off.
+MANGOHUD="${MANGOHUD:-}"
+
+# Restart Battle.net after a suspend at least this long (seconds); see battlenet-resume-watch.
+BNET_RESUME_MIN_GAP="${BNET_RESUME_MIN_GAP:-180}"
