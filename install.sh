@@ -17,7 +17,7 @@ for a in "$@"; do
     case "$a" in
         --copy) MODE=copy ;;
         --no-enable) ENABLE=0 ;;
-        -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
         *) echo "unknown option: $a" >&2; exit 2 ;;
     esac
 done

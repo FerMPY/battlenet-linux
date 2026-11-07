@@ -22,7 +22,7 @@ Classic, Warcraft III: Reforged.
 - GE-Proton in `~/.local/share/Steam/compatibilitytools.d/` (ProtonUp-Qt), or set
   `PROTONPATH=GE-Proton` in the config and umu downloads it. GE-Proton 11-7 or newer is needed for
   the Warcraft III login fix.
-- `python3`, `gdbus` (glib2), `systemd --user`
+- `python3`, `gdbus` (glib2), `systemd --user` with a desktop that starts `graphical-session.target` (KDE Plasma and GNOME do)
 - Optional: `kscreen-doctor` (KDE) for the HDR brightness sync, `nm-online`, `notify-send`
 
 ## Install
