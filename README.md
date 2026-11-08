@@ -28,7 +28,7 @@ Classic, Warcraft III: Reforged.
 ## Install
 
 ```sh
-git clone <this repo> ~/battlenet-linux
+gh repo clone FerMPY/battlenet-linux ~/battlenet-linux   # private repo; or git clone git@github.com:FerMPY/battlenet-linux.git
 cd ~/battlenet-linux
 ./install.sh            # symlinks into ~/.local/bin, so `git pull` updates the install
 ```
