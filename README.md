@@ -18,17 +18,20 @@ Classic, Warcraft III: Reforged.
 
 ## Requirements
 
-- `umu-run` (Fedora/Nobara: `sudo dnf install umu-launcher`)
-- GE-Proton in `~/.local/share/Steam/compatibilitytools.d/` (ProtonUp-Qt), or set
-  `PROTONPATH=GE-Proton` in the config and umu downloads it. GE-Proton 11-7 or newer is needed for
-  the Warcraft III login fix.
-- `python3`, `gdbus` (glib2), `systemd --user` with a desktop that starts `graphical-session.target` (KDE Plasma and GNOME do)
+- `umu-run`, `python3` and `gdbus` (glib2). `install.sh` offers to install whichever are missing:
+  through the distro package manager (dnf, pacman, apt, zypper; asks for sudo), and umu-launcher
+  as the official self-contained zipapp in `~/.local/share/umu-launcher` when the distro doesn't
+  package it (Debian/Ubuntu, openSUSE). `--yes` installs without asking, `--no-deps` never does.
+- GE-Proton: nothing to do. With none in `~/.local/share/Steam/compatibilitytools.d/` umu downloads
+  the latest on first launch; pin one with `PROTONPATH` in the config. GE-Proton 11-7 or newer is
+  needed for the Warcraft III login fix.
+- `systemd --user` with a desktop that starts `graphical-session.target` (KDE Plasma and GNOME do)
 - Optional: `kscreen-doctor` (KDE) for the HDR brightness sync, `nm-online`, `notify-send`
 
 ## Install
 
 ```sh
-gh repo clone FerMPY/battlenet-linux ~/battlenet-linux   # private repo; or git clone git@github.com:FerMPY/battlenet-linux.git
+git clone https://github.com/FerMPY/battlenet-linux.git ~/battlenet-linux
 cd ~/battlenet-linux
 ./install.sh            # symlinks into ~/.local/bin, so `git pull` updates the install
 ```
@@ -37,7 +40,8 @@ Then edit `~/.config/battlenet-linux/config` (prefix path, monitor name from `ks
 HDR on/off, CPU pinning). Every value can also be overridden from the environment for a single
 launch: `PROTON_ENABLE_HDR=0 battlenet-hdr.sh`.
 
-Options: `--copy` (copy instead of symlink), `--no-enable` (don't start the resume watcher).
+Options: `--copy` (copy instead of symlink), `--no-enable` (don't start the resume watcher),
+`--yes` / `--no-deps` (dependencies, see above).
 Existing files are moved to `*.bak-YYYY-MM-DD` before being replaced.
 
 ## Prefix setup (new machine)
@@ -66,6 +70,17 @@ downloading again:
 **Don't** launch this prefix through Lutris: it re-links ~90 d3dcompiler/d3dx DLLs to its own
 runtime on every launch, which breaks Warcraft III.
 
+## Known limits
+
+- **HDR brightness sync is KDE-only.** `wow-hdr-sync.py` reads the monitor's paper-white and peak
+  nits from `kscreen-doctor`. On GNOME, Sway and others, set `WOW_HDR_PAPER_NITS` and
+  `WOW_HDR_PEAK_NITS` in the config to your monitor's values instead, otherwise WoW keeps its own
+  (usually too dark) defaults. HDR itself needs a compositor with Wayland HDR support
+  (KDE Plasma 6, GNOME 48+); on SDR set `PROTON_ENABLE_HDR=0`.
+- Tested on AMD only. NVIDIA should work with a recent driver, but nobody has checked yet.
+- Battle.net and its games are Blizzard's; this only launches them. Nothing here touches game
+  files beyond WoW's `Config.wtf` HDR values and Wine's file permission xattrs.
+
 ## Uninstall
 
 ```sh
@@ -73,6 +88,7 @@ systemctl --user disable --now battlenet-resume-watch.service
 rm ~/.config/systemd/user/battlenet-resume-watch.service ~/.local/share/applications/battlenet-hdr.desktop
 rm ~/.local/bin/{battlenet-common.sh,battlenet-hdr.sh,battlenet-resume-watch.sh,wine-sd-fix.py,wow-hdr-sync.py}
 rm -r ~/.config/battlenet-linux     # the prefix in ~/Games/battlenet is left alone
+rm -rf ~/.local/share/umu-launcher ~/.local/bin/umu-run   # only if install.sh put umu there
 ```
 
 ## Debugging
@@ -86,3 +102,7 @@ battlenet-resume-watch.sh --handle-resume 9999         # force the post-sleep re
 
 Battle.net logs: `<prefix>/drive_c/users/steamuser/AppData/Local/Battle.net/Logs/`,
 Agent logs: `<prefix>/drive_c/ProgramData/Battle.net/Agent/Agent.*/Logs/`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

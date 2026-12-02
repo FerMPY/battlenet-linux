@@ -3,6 +3,11 @@
 #   ./install.sh              symlink scripts into ~/.local/bin, install menu entry + resume watcher
 #   ./install.sh --copy       copy instead of symlink (repo can be deleted afterwards)
 #   ./install.sh --no-enable  install the watcher unit but do not enable/start it
+#   ./install.sh --yes        install missing dependencies without asking
+#   ./install.sh --no-deps    never install dependencies, only warn about them
+# Missing dependencies (umu-run, python3, gdbus) are offered for install: from the
+# distro with sudo (dnf, pacman, apt, zypper), and umu-launcher as the official
+# self-contained zipapp in ~/.local/share/umu-launcher where the distro lacks it.
 # Existing files that are not our symlinks are moved to <name>.bak-YYYY-MM-DD first.
 # Respects HOME / XDG_* so it can be test-installed into a scratch home.
 set -euo pipefail
@@ -12,26 +17,22 @@ BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
 CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/battlenet-linux"
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-MODE=link ENABLE=1
+UMU_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/umu-launcher"
+MODE=link ENABLE=1 DEPS=ask
 for a in "$@"; do
     case "$a" in
         --copy) MODE=copy ;;
         --no-enable) ENABLE=0 ;;
-        -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+        --yes|-y) DEPS=yes ;;
+        --no-deps) DEPS=no ;;
+        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
         *) echo "unknown option: $a" >&2; exit 2 ;;
     esac
 done
 
 say()  { printf '%s\n' "$*"; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
-
-# --- dependencies (warn only: the prefix may be set up later) ----------------
-command -v umu-run >/dev/null || warn "umu-run not found (Fedora/Nobara: dnf install umu-launcher; others: see https://github.com/Open-Wine-Components/umu-launcher)"
-command -v python3 >/dev/null || warn "python3 not found"
-command -v gdbus   >/dev/null || warn "gdbus not found (glib2): the resume watcher needs it"
-ls -d "$HOME"/.local/share/Steam/compatibilitytools.d/GE-Proton* >/dev/null 2>&1 \
-    || warn "no GE-Proton in ~/.local/share/Steam/compatibilitytools.d (install with ProtonUp-Qt, or set PROTONPATH=GE-Proton in the config to let umu download it)"
-command -v kscreen-doctor >/dev/null || say "note: kscreen-doctor not found; set WOW_HDR_PAPER_NITS/WOW_HDR_PEAK_NITS in the config for WoW HDR brightness"
+have() { command -v "$1" >/dev/null || [ -x "$BIN/$1" ]; }
 
 # --- helpers -----------------------------------------------------------------
 backup() {  # move a real file out of the way (our own symlink is just replaced)
@@ -53,8 +54,82 @@ render() {  # render a @BIN@/@ICON@ template to DEST
     printf '%s\n' "$new" > "$dest"
 }
 
-# --- scripts -----------------------------------------------------------------
 mkdir -p "$BIN" "$CFG_DIR" "$APPS" "$UNITS"
+
+# --- dependencies ------------------------------------------------------------
+PM=
+for p in dnf pacman apt-get zypper; do command -v "$p" >/dev/null && { PM=$p; break; }; done
+
+pkg_for() {  # tool -> distro package (empty: not packaged there, umu falls back to the zipapp)
+    case "$PM:$1" in
+        dnf:umu-run|pacman:umu-run) echo umu-launcher ;;
+        *:umu-run) ;;
+        pacman:python3) echo python ;;
+        *:python3) echo python3 ;;
+        apt-get:gdbus) echo libglib2.0-bin ;;
+        zypper:gdbus) echo glib2-tools ;;
+        *:gdbus) echo glib2 ;;
+    esac
+}
+
+pm_install() {
+    case "$PM" in
+        dnf)     sudo dnf install -y "$@" ;;
+        pacman)  sudo pacman -S --needed --noconfirm "$@" ;;
+        apt-get) sudo apt-get update -q && sudo apt-get install -y "$@" ;;
+        zypper)  sudo zypper --non-interactive install "$@" ;;
+        *)       warn "no supported package manager found; install these yourself: $*"; return 1 ;;
+    esac
+}
+
+install_umu_zipapp() {  # official self-contained umu-run, no root needed (it only needs python3)
+    local api=https://api.github.com/repos/Open-Wine-Components/umu-launcher/releases/latest tag tmp
+    command -v curl >/dev/null || { warn "curl not found, cannot download umu-launcher"; return 1; }
+    tag=$(curl -fsSL "$api" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)
+    [ -n "$tag" ] || { warn "could not look up the latest umu-launcher release"; return 1; }
+    tmp=$(mktemp -d)
+    if ! curl -fsSL -o "$tmp/umu.tar" \
+        "https://github.com/Open-Wine-Components/umu-launcher/releases/download/$tag/umu-launcher-$tag-zipapp.tar"; then
+        rm -rf "$tmp"; warn "umu-launcher $tag download failed"; return 1
+    fi
+    rm -rf "$UMU_DIR"; mkdir -p "$UMU_DIR"
+    tar -xf "$tmp/umu.tar" -C "$UMU_DIR" --strip-components=1
+    rm -rf "$tmp"
+    chmod 755 "$UMU_DIR/umu-run"
+    backup "$BIN/umu-run"
+    ln -s "$UMU_DIR/umu-run" "$BIN/umu-run"
+    say "umu-launcher $tag -> $UMU_DIR (zipapp), linked as $BIN/umu-run"
+}
+
+missing=()
+for t in umu-run python3 gdbus; do have "$t" || missing+=("$t"); done
+if [ ${#missing[@]} -gt 0 ] && [ "$DEPS" != no ]; then
+    say "missing dependencies: ${missing[*]}"
+    if [ "$DEPS" = ask ]; then
+        if [ -t 0 ]; then
+            read -rp "Install them now? [Y/n] " a
+            case "$a" in [nN]*) DEPS=no ;; *) DEPS=yes ;; esac
+        else
+            DEPS=no; say "(not a terminal: rerun with --yes to install them)"
+        fi
+    fi
+    if [ "$DEPS" = yes ]; then
+        pkgs=()
+        for t in "${missing[@]}"; do p=$(pkg_for "$t"); [ -n "$p" ] && pkgs+=("$p"); done
+        [ ${#pkgs[@]} -gt 0 ] && { pm_install "${pkgs[@]}" || { [ -n "$PM" ] && warn "package install failed: ${pkgs[*]}"; }; }
+        # umu-launcher isn't packaged everywhere (and not in every Arch/Fedora repo set either).
+        have umu-run || install_umu_zipapp || true
+    fi
+fi
+have umu-run || warn "umu-run not found: https://github.com/Open-Wine-Components/umu-launcher/releases"
+have python3 || warn "python3 not found: the launcher's fix-up scripts and umu-run need it"
+have gdbus   || warn "gdbus not found (glib2 tools): the resume watcher needs it"
+case ":$PATH:" in *":$BIN:"*) ;; *) say "note: $BIN is not in PATH; the launcher adds it itself, but add it to your shell profile to run the scripts by name" ;; esac
+ls -d "$HOME"/.local/share/Steam/compatibilitytools.d/GE-Proton* >/dev/null 2>&1 \
+    || say "note: no GE-Proton in ~/.local/share/Steam/compatibilitytools.d: umu downloads the latest GE-Proton on first launch (or install one with ProtonUp-Qt)"
+have kscreen-doctor || say "note: kscreen-doctor (KDE) not found: set WOW_HDR_PAPER_NITS/WOW_HDR_PEAK_NITS in the config for WoW HDR brightness"
+
+# --- scripts -----------------------------------------------------------------
 for f in battlenet-common.sh battlenet-hdr.sh battlenet-resume-watch.sh wine-sd-fix.py wow-hdr-sync.py; do
     place "$REPO/bin/$f" "$BIN/$f"
 done

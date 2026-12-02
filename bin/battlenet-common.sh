@@ -5,6 +5,12 @@ BNL_CONFIG="${BNL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/battlenet-linux/conf
 # shellcheck source=/dev/null
 [ -f "$BNL_CONFIG" ] && . "$BNL_CONFIG"
 
+# install.sh may put umu-run in ~/.local/bin, which menu/systemd launches don't always have in PATH.
+case ":$PATH:" in
+    *":${XDG_BIN_HOME:-$HOME/.local/bin}:"*) ;;
+    *) PATH="$PATH:${XDG_BIN_HOME:-$HOME/.local/bin}" ;;
+esac
+
 : "${WINEPREFIX:=$HOME/Games/battlenet}"
 : "${PROTON_ENABLE_WAYLAND:=1}"
 : "${PROTON_ENABLE_HDR:=1}"
