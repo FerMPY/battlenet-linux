@@ -20,8 +20,8 @@ Classic, Warcraft III: Reforged.
 
 - `umu-run`, `python3` and `gdbus` (glib2). `install.sh` offers to install whichever are missing:
   through the distro package manager (dnf, pacman, apt, zypper; asks for sudo), and umu-launcher
-  as the official self-contained zipapp in `~/.local/share/umu-launcher` when the distro doesn't
-  package it (Debian/Ubuntu, openSUSE). `--yes` installs without asking, `--no-deps` never does.
+  as the official self-contained zipapp in `~/.local/share/umu-launcher` when the distro package
+  isn't available. `--yes` installs without asking, `--no-deps` never does.
 - GE-Proton: nothing to do. With none in `~/.local/share/Steam/compatibilitytools.d/` umu downloads
   the latest on first launch; pin one with `PROTONPATH` in the config. GE-Proton 11-7 or newer is
   needed for the Warcraft III login fix.
@@ -76,8 +76,8 @@ runtime on every launch, which breaks Warcraft III.
   nits from `kscreen-doctor`. On GNOME, Sway and others, set `WOW_HDR_PAPER_NITS` and
   `WOW_HDR_PEAK_NITS` in the config to your monitor's values instead, otherwise WoW keeps its own
   (usually too dark) defaults. HDR itself needs a compositor with Wayland HDR support
-  (KDE Plasma 6, GNOME 48+); on SDR set `PROTON_ENABLE_HDR=0`.
-- Tested on AMD only. NVIDIA should work with a recent driver, but nobody has checked yet.
+  (tested on KDE Plasma 6); on SDR set `PROTON_ENABLE_HDR=0`.
+- Tested on AMD only; NVIDIA is untested.
 - Battle.net and its games are Blizzard's; this only launches them. Nothing here touches game
   files beyond WoW's `Config.wtf` HDR values and Wine's file permission xattrs.
 

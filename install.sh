@@ -78,7 +78,6 @@ pm_install() {
         pacman)  sudo pacman -S --needed --noconfirm "$@" ;;
         apt-get) sudo apt-get update -q && sudo apt-get install -y "$@" ;;
         zypper)  sudo zypper --non-interactive install "$@" ;;
-        *)       warn "no supported package manager found; install these yourself: $*"; return 1 ;;
     esac
 }
 
@@ -116,7 +115,12 @@ if [ ${#missing[@]} -gt 0 ] && [ "$DEPS" != no ]; then
     if [ "$DEPS" = yes ]; then
         pkgs=()
         for t in "${missing[@]}"; do p=$(pkg_for "$t"); [ -n "$p" ] && pkgs+=("$p"); done
-        [ ${#pkgs[@]} -gt 0 ] && { pm_install "${pkgs[@]}" || { [ -n "$PM" ] && warn "package install failed: ${pkgs[*]}"; }; }
+        if [ -z "$PM" ]; then
+            [ ${#pkgs[@]} -eq 0 ] || warn "no supported package manager found; install these yourself: ${pkgs[*]}"
+        else
+            # one at a time, so a package missing from the enabled repos doesn't block the others
+            for p in ${pkgs[@]+"${pkgs[@]}"}; do pm_install "$p" || warn "could not install $p"; done
+        fi
         # umu-launcher isn't packaged everywhere (and not in every Arch/Fedora repo set either).
         have umu-run || install_umu_zipapp || true
     fi
