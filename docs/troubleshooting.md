@@ -25,12 +25,29 @@ Short naps of a few seconds survive; sleeps of hours don't.
 the prefix to exit. A leftover crash dialog (`BlizzardError.exe`, often invisible) or a hung client
 keeps the old one alive forever.
 
-**Fix (automatic).** The launcher's guard: if Battle.net or a game is running it just exits; if an
+**Fix (automatic).** The launcher's guard: if Battle.net or a game is running (and its network
+connections are still valid, see above) it just exits; if an
 old launcher session exists without a client, it stops it, kills `BlizzardError.exe`, waits up to
 10 s for this prefix's wineserver and then launches.
 
 Process detection is anchored on the Wine command-line shape (`C:\...\Battle.net.exe`), so a shell
 or script that merely mentions the exe name doesn't fool the guard.
+
+## Clicking the launcher does nothing after a VPN turned on or off
+
+**Symptoms.** You connected or disconnected a VPN (or the PC switched networks) while Battle.net
+was open. Now WoW hangs at "Retrieving character list" or shows huge latency, and clicking the
+launcher again only says "Already running".
+
+**Cause.** Same root as the suspend case: Wine has no network-change notification. The client and
+game keep their TCP connections bound to the old local address, which the kernel no longer routes
+from, so they never get an answer and never reconnect.
+
+**Fix (automatic).** A connection is dead when its local address differs from the source
+address `ip route get <peer>` picks now (`bnl_net_stale`). `battlenet-resume-watch` checks this
+after every route/address change: with no game open it restarts Battle.net, with a game open it
+notifies once. Clicking the launcher while the session is dead restarts it as well, after asking
+if a game is open. Check without acting: `BNET_DRY_RUN=1 battlenet-hdr.sh`.
 
 ## WoW settings / addon settings don't save; update fails with BLZBNTAGT00000846
 

@@ -7,8 +7,8 @@ running it day to day, each explained in [docs/troubleshooting.md](docs/troubles
 
 | Piece | What it does |
 |---|---|
-| `bin/battlenet-hdr.sh` | Launcher. Sets up Proton (Wayland, HDR, monitor, obs-vkcapture), clears dead sessions so a click never hangs, fixes read-only game files, syncs WoW HDR brightness, optionally pins CPUs, then `umu-run`s Battle.net. |
-| `bin/battlenet-resume-watch.sh` + user service | After a long suspend, restarts Battle.net (its login connection goes stale under Wine). Only notifies if a game is open. |
+| `bin/battlenet-hdr.sh` | Launcher. Sets up Proton (Wayland, HDR, monitor, obs-vkcapture), clears dead sessions (including ones left dead by a VPN/network change) so a click never hangs, fixes read-only game files, syncs WoW HDR brightness, optionally pins CPUs, then `umu-run`s Battle.net. |
+| `bin/battlenet-resume-watch.sh` + user service | After a long suspend or a network change (VPN on/off), restarts Battle.net (its connections go stale under Wine). Only notifies if a game is open. |
 | `bin/wine-sd-fix.py` | Strips stale Wine security descriptors (`user.wine.sd` xattr) that make files flip to read-only, so WoW addon settings and Config.wtf actually save. |
 | `bin/wow-hdr-sync.py` | Pins WoW's HDR paper-white / peak nits to what KDE uses, so HDR doesn't look dark. |
 | `install.sh` | Installs all of the above for the current user. |
