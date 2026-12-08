@@ -13,7 +13,13 @@
 # DNS, stop the launcher unit(s) and start a fresh one. If a game is running,
 # only notify (stopping the unit would kill the game, it shares the cgroup).
 #
+# Also restarts it after a network change (VPN on/off, other network): the
+# client keeps sockets bound to the old address and never reconnects. Watches
+# `ip monitor` for route/address changes and acts only if bnl_net_stale finds
+# dead connections, with the same rules (no game: restart, game: notify once).
+#
 # Manual test: battlenet-resume-watch.sh --handle-resume <gap_seconds>
+#              battlenet-resume-watch.sh --handle-net-change
 #              BNET_RESUME_DRY_RUN=1 logs what would happen without acting.
 . "$(dirname "$(readlink -f "$0")")/battlenet-common.sh"
 
@@ -42,13 +48,19 @@ handle_resume() {
         sleep 2
     done
 
+    echo "resume after ${gap}s, restarting client"
+    restart_client "Restarting Battle.net after sleep (its login connection goes stale)."
+}
+
+restart_client() {
+    local units
     units=$(bnl_units)
-    echo "resume after ${gap}s, restarting client (units: ${units:-none})"
+    echo "restarting client (units: ${units:-none})"
     if [ "$DRY_RUN" = 1 ]; then
         echo "dry run, not acting"
         return
     fi
-    bnl_notify "Restarting Battle.net after sleep (its login connection goes stale)."
+    bnl_notify "$1"
     for u in $units; do
         systemctl --user stop "$u"
     done
@@ -61,9 +73,52 @@ handle_resume() {
         --description='Battle.net (Wayland HDR)' "$BNL_BIN_DIR/battlenet-hdr.sh"
 }
 
+NET_NOTIFIED=""   # wineserver PIDs of the session we already warned about
+
+handle_net_change() {
+    local net session
+    pgrep -f "$BNL_PAT_CLIENT" >/dev/null || return
+    if ! net=$(bnl_net_stale); then
+        echo "network change, session still fine ($net)"
+        return
+    fi
+    if pgrep -f "$BNL_PAT_GAME" >/dev/null; then
+        session=$(bnl_wineservers | paste -sd,)
+        echo "network change, $net dead, a game is running, not restarting"
+        if [ "$DRY_RUN" != 1 ] && [ "$NET_NOTIFIED" != "$session" ]; then
+            NET_NOTIFIED=$session
+            bnl_notify "Network changed (VPN on/off?) with a game open: it lost its connection to Blizzard. Close the game and click the Battle.net launcher to restart it."
+        fi
+        return
+    fi
+    # Let a VPN or DHCP finish settling before reconnecting.
+    for _ in $(seq 1 30); do
+        getent hosts us.actual.battle.net >/dev/null && break
+        sleep 2
+    done
+    echo "network change, $net dead"
+    restart_client "Network changed (VPN on/off?); restarting Battle.net so it reconnects."
+}
+
 if [ "${1:-}" = "--handle-resume" ]; then
     handle_resume "${2:-99999}"
     exit 0
+fi
+if [ "${1:-}" = "--handle-net-change" ]; then
+    handle_net_change
+    exit 0
+fi
+
+# Network changes: VPN up/down and DHCP/roaming show up as route/address events,
+# usually several in a burst. Wait until 5 s pass without one, then check.
+if command -v ip >/dev/null; then
+    (
+        stdbuf -oL ip -o monitor route address 2>/dev/null |
+        while read -r _; do
+            while read -r -t 5 _; do :; done
+            handle_net_change
+        done
+    ) &
 fi
 
 sleep_start=""

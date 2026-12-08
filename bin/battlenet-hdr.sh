@@ -21,30 +21,44 @@ fi
 # Proton runs `wineserver -w` before starting and blocks until any previous
 # wineserver on this prefix exits. A crash dialog (BlizzardError.exe) or a hung
 # client can keep the old wineserver alive forever, so a fresh click would hang
-# silently. Three cases:
-#   1. Client or a game is running           -> do nothing, it's already up.
-#   2. Old launcher session but no client    -> dead session, stop it and go on.
-#   3. Nothing running                       -> normal launch.
+# silently. Four cases:
+#   1. Client or a game is running, network unchanged -> do nothing, it's already up.
+#   2. Client or a game is running, but the network changed since it started
+#      (VPN on/off, other network) -> its connections are dead and Wine never
+#      reconnects, so restart it. Asks first if a game is open.
+#   3. Old launcher session but no client    -> dead session, stop it and go on.
+#   4. Nothing running                       -> normal launch.
+# BNET_DRY_RUN=1 prints the decision and exits without touching anything.
+DRY_RUN="${BNET_DRY_RUN:-0}"
 if pgrep -f "$BNL_PAT_CLIENT" >/dev/null || pgrep -f "$BNL_PAT_GAME" >/dev/null; then
-    bnl_notify "Already running (or a game is open); not starting a second copy."
-    exit 0
-fi
-stale_units=$(bnl_units)
-if [ -n "$stale_units" ] || pgrep -f "$BNL_PAT_UMU" >/dev/null; then
+    if ! net=$(bnl_net_stale); then
+        [ "$DRY_RUN" = 1 ] && { echo "dry run: running, network unchanged ($net); would do nothing"; exit 0; }
+        bnl_notify "Already running (or a game is open); not starting a second copy."
+        exit 0
+    fi
+    if pgrep -f "$BNL_PAT_GAME" >/dev/null; then
+        [ "$DRY_RUN" = 1 ] && { echo "dry run: game open, network changed ($net dead); would ask to restart"; exit 0; }
+        if ! bnl_confirm "The network changed since Battle.net started (VPN turned on or off?), so the game and Battle.net lost their connection to Blizzard ($net dead).
+
+Close the game and Battle.net and start Battle.net again?"; then
+            bnl_notify "Left the running session alone. Restart Battle.net yourself if login hangs."
+            exit 0
+        fi
+    elif [ "$DRY_RUN" = 1 ]; then
+        echo "dry run: client open, network changed ($net dead); would restart it"
+        exit 0
+    fi
+    bnl_notify "Network changed since Battle.net started; restarting it ($net dead)."
+    bnl_stop_session
+elif [ -n "$(bnl_units)" ] || pgrep -f "$BNL_PAT_UMU" >/dev/null; then
     self_unit=$(sed -n 's#.*/\(app-battlenet[^/]*\.service\).*#\1#p' /proc/self/cgroup 2>/dev/null)
-    others=$(printf '%s\n' $stale_units | grep -vxF "${self_unit:-none}")
-    if [ -n "$others" ] || pgrep -f "$BNL_PAT_UMU" >/dev/null; then
+    if [ -n "$(bnl_units | grep -vxF "${self_unit:-none}")" ] || pgrep -f "$BNL_PAT_UMU" >/dev/null; then
+        [ "$DRY_RUN" = 1 ] && { echo "dry run: dead launcher session without client; would clean it up"; exit 0; }
         bnl_notify "Cleaning up a dead Battle.net session before launching."
-        for u in $others; do systemctl --user stop "$u" 2>/dev/null; done
-        pgrep -f "$BNL_PAT_UMU" | grep -vx "$$" | xargs -r kill 2>/dev/null
-        pkill -f '^[A-Za-z]:[\\/].*BlizzardError\.exe' 2>/dev/null
-        for _ in $(seq 1 20); do
-            [ -n "$(bnl_wineservers)" ] || break
-            sleep 0.5
-        done
-        bnl_wineservers | xargs -r kill -9 2>/dev/null
+        bnl_stop_session
     fi
 fi
+[ "$DRY_RUN" = 1 ] && { echo "dry run: nothing running; would launch"; exit 0; }
 
 # --- Read-only file guard ----------------------------------------------------
 # Wine 11 keeps a Windows security descriptor per file in the user.wine.sd

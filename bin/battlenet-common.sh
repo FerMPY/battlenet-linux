@@ -47,6 +47,71 @@ bnl_notify() {
     echo "$1"
 }
 
+# Yes/no dialog. Returns 1 (no) if there is no dialog tool, so callers stay safe.
+bnl_confirm() {
+    if command -v kdialog >/dev/null; then
+        kdialog --title Battle.net --yesno "$1" 2>/dev/null
+    elif command -v zenity >/dev/null; then
+        zenity --question --title=Battle.net --text="$1" 2>/dev/null
+    else
+        return 1
+    fi
+}
+
+# Established TCP connections of this prefix's Wine processes, as
+# "<local-ip> <peer-ip>" lines, loopback excluded. Wine sockets are fds of the
+# wineserver, so matching its PIDs catches every client and game process.
+bnl_session_sockets() {
+    local pids
+    pids=$(bnl_wineservers | paste -sd'|')
+    [ -n "$pids" ] || return 0
+    ss -tnpH state established 2>/dev/null | grep -E "[,=]pid=($pids)," | awk '
+        function ip(a) { sub(/:[0-9]+$/, "", a); gsub(/[][]/, "", a); sub(/^::ffff:/, "", a); return a }
+        { l = ip($3); p = ip($4)
+          if (l ~ /^127\./ || l == "::1" || p ~ /^127\./ || p == "::1") next
+          print l, p }'
+}
+
+# Does the running session hold connections that can never work again?
+# Wine has no network-change notification: when a VPN connects or disconnects
+# (or the PC moves to another network) the client keeps its old sockets, bound
+# to an address the kernel no longer routes from. Battle.net then shows as
+# running but never reconnects, and games get stuck at login. A connection is
+# dead when its local address differs from the source address `ip route get`
+# picks for the same peer now. Prints "<dead> of <total>"; returns 0 if any is
+# dead. Inconclusive (no sockets, no route) counts as healthy.
+bnl_net_stale() {
+    local l p src dead=0 total=0
+    while read -r l p; do
+        [ -n "$p" ] || continue
+        total=$((total + 1))
+        src=$(ip -o route get "$p" 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p')
+        [ -n "$src" ] && [ "$src" != "$l" ] && dead=$((dead + 1))
+    done < <(bnl_session_sockets)
+    echo "$dead of $total connections"
+    [ "$dead" -gt 0 ]
+}
+
+# Stop every Battle.net session on this prefix (client, games, crash dialogs),
+# except the launcher unit this script runs in. Waits for the wineserver so the
+# next umu-run doesn't block in `wineserver -w`.
+bnl_stop_session() {
+    local self_unit u
+    self_unit=$(sed -n 's#.*/\(app-battlenet[^/]*\.service\).*#\1#p' /proc/self/cgroup 2>/dev/null)
+    for u in $(bnl_units | grep -vxF "${self_unit:-none}"); do
+        systemctl --user stop "$u" 2>/dev/null
+    done
+    pgrep -f "$BNL_PAT_UMU" | grep -vx "$$" | xargs -r kill 2>/dev/null
+    pkill -f "$BNL_PAT_GAME" 2>/dev/null
+    pkill -f "$BNL_PAT_CLIENT" 2>/dev/null
+    pkill -f '^[A-Za-z]:[\\/].*BlizzardError\.exe' 2>/dev/null
+    for _ in $(seq 1 20); do
+        [ -n "$(bnl_wineservers)" ] || break
+        sleep 0.5
+    done
+    bnl_wineservers | xargs -r kill -9 2>/dev/null
+}
+
 # Active launcher units (KDE menu: app-battlenet\x2dhdr@<id>.service; ours: app-battlenet-hdr-<ts>.service).
 bnl_units() {
     systemctl --user list-units --plain --no-legend --state=active,activating 'app-battlenet*' 2>/dev/null \

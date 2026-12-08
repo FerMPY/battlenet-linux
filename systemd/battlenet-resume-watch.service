@@ -1,5 +1,5 @@
 [Unit]
-Description=Restart Battle.net after a long suspend (stale login connection)
+Description=Restart Battle.net after a long suspend or network change (stale connections)
 PartOf=graphical-session.target
 After=graphical-session.target
 
