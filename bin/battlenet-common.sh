@@ -129,3 +129,32 @@ bnl_game_dirs() {
         [ -d "$c/$d" ] && printf '%s\n' "$c/$d"
     done
 }
+
+# Optional settings the game's environment needs (the required ones are exported above).
+bnl_export_env() {
+    [ -n "${PROTON_WAYLAND_MONITOR:-}" ] && export PROTON_WAYLAND_MONITOR
+    # obs-vkcapture: lets OBS "Game Capture" grab the Vulkan swapchain. Near-zero cost when OBS is closed.
+    [ -n "${OBS_VKCAPTURE:-}" ] && export OBS_VKCAPTURE
+    [ -n "${MANGOHUD:-}" ] && export MANGOHUD
+    return 0
+}
+
+# Strip stale Wine security descriptors and restore the owner write bit in the game folders.
+bnl_fix_readonly() {
+    local game_dirs
+    mapfile -t game_dirs < <(bnl_game_dirs)
+    [ ${#game_dirs[@]} -gt 0 ] || return 0
+    "$BNL_BIN_DIR/wine-sd-fix.py" --all-stale "${game_dirs[@]}" 2>&1 | sed "s/^/wine-sd-fix: /"
+    find "${game_dirs[@]}" -user "$USER" ! -type l ! -perm -u+w -exec chmod u+w {} + 2>/dev/null
+}
+
+# Pin WoW's HDR paper-white / peak nits. Only while WoW is closed: it rewrites Config.wtf on exit.
+bnl_sync_hdr() {
+    [ "$PROTON_ENABLE_HDR" = 1 ] || return 0
+    local hdr_args=()
+    [ -n "${PROTON_WAYLAND_MONITOR:-}" ] && hdr_args=(--output "$PROTON_WAYLAND_MONITOR")
+    "$BNL_BIN_DIR/wow-hdr-sync.py" "${hdr_args[@]}" \
+        "$WINEPREFIX/drive_c/Program Files/World of Warcraft/"_*_/WTF/Config.wtf \
+        "$WINEPREFIX/drive_c/Program Files (x86)/World of Warcraft/"_*_/WTF/Config.wtf \
+        2>&1 | sed "s/^/wow-hdr-sync: /"
+}

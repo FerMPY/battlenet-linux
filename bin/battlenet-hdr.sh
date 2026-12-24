@@ -7,10 +7,7 @@
 
 export GAMEID="${GAMEID:-umu-default}"
 export DXVK_LOG_LEVEL="${DXVK_LOG_LEVEL:-error}"
-[ -n "${PROTON_WAYLAND_MONITOR:-}" ] && export PROTON_WAYLAND_MONITOR
-# obs-vkcapture: lets OBS "Game Capture" grab the Vulkan swapchain. Near-zero cost when OBS is closed.
-[ -n "${OBS_VKCAPTURE:-}" ] && export OBS_VKCAPTURE
-[ -n "${MANGOHUD:-}" ] && export MANGOHUD
+bnl_export_env
 
 if [ ! -f "$BNET_EXE" ]; then
     bnl_notify "Battle.net is not installed in $WINEPREFIX (see README: Prefix setup)."
@@ -67,24 +64,13 @@ fi
 # them to mode 555 and WoW silently stops saving SavedVariables / Config.wtf,
 # and updates fail with BLZBNTAGT00000846. Strip stale descriptors and restore
 # the write bit (~0.5 s for 40k files). See docs/troubleshooting.md.
-mapfile -t game_dirs < <(bnl_game_dirs)
-if [ ${#game_dirs[@]} -gt 0 ]; then
-    "$BNL_BIN_DIR/wine-sd-fix.py" --all-stale "${game_dirs[@]}" 2>&1 | sed "s/^/wine-sd-fix: /"
-    find "${game_dirs[@]}" -user "$USER" ! -type l ! -perm -u+w -exec chmod u+w {} + 2>/dev/null
-fi
+bnl_fix_readonly
 
 # --- HDR brightness sync -----------------------------------------------------
 # WoW auto-detects paper-white/peak nits from what Wine/DXVK reports, which does
 # not match what the compositor tone-maps to -> the game looks dark. Pin the
 # cvars to KDE's SDR brightness / peak (or WOW_HDR_PAPER_NITS / WOW_HDR_PEAK_NITS).
-if [ "$PROTON_ENABLE_HDR" = 1 ]; then
-    hdr_args=()
-    [ -n "${PROTON_WAYLAND_MONITOR:-}" ] && hdr_args=(--output "$PROTON_WAYLAND_MONITOR")
-    "$BNL_BIN_DIR/wow-hdr-sync.py" "${hdr_args[@]}" \
-        "$WINEPREFIX/drive_c/Program Files/World of Warcraft/"_*_/WTF/Config.wtf \
-        "$WINEPREFIX/drive_c/Program Files (x86)/World of Warcraft/"_*_/WTF/Config.wtf \
-        2>&1 | sed "s/^/wow-hdr-sync: /"
-fi
+bnl_sync_hdr
 
 # --- Optional CPU pinning ----------------------------------------------------
 # e.g. BNET_CPUS=0-7,16-23 keeps Battle.net + games on one CCD of a dual-CCD

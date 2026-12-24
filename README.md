@@ -11,6 +11,7 @@ running it day to day, each explained in [docs/troubleshooting.md](docs/troubles
 | `bin/battlenet-resume-watch.sh` + user service | After a long suspend or a network change (VPN on/off), restarts Battle.net (its connections go stale under Wine). Only notifies if a game is open. |
 | `bin/wine-sd-fix.py` | Strips stale Wine security descriptors (`user.wine.sd` xattr) that make files flip to read-only, so WoW addon settings and Config.wtf actually save. |
 | `bin/wow-hdr-sync.py` | Pins WoW's HDR paper-white / peak nits to what KDE uses, so HDR doesn't look dark. |
+| `bin/openbnet-wrap.sh` | Applies the same settings and fixes to games started from OpenBattlenet (see below). |
 | `install.sh` | Installs all of the above for the current user. |
 
 Tested on Nobara (Fedora 44), KDE Plasma 6 Wayland, AMD RX 9070 XT, GE-Proton11-7, WoW Forever /
@@ -70,6 +71,19 @@ downloading again:
 **Don't** launch this prefix through Lutris: it re-links ~90 d3dcompiler/d3dx DLLs to its own
 runtime on every launch, which breaks Warcraft III.
 
+## With OpenBattlenet (experimental)
+
+[OpenBattlenet](https://github.com/GloriousEggroll/openbnet) is an unofficial client that starts the
+games without Blizzard's app. Read its `docs/ACCOUNT-SAFETY.md` first: Blizzard has not authorized
+it, and its optional online services break the license agreement. To use it with this prefix, set each
+game's "Additional command line arguments" to (absolute paths, `~` is not expanded for the script):
+
+```
+WINEPREFIX=/home/you/Games/battlenet /home/you/.local/bin/openbnet-wrap.sh %command%
+```
+
+Keep only one of the two clients open at a time; both update the same game folders.
+
 ## Known limits
 
 - **HDR brightness sync is KDE-only.** `wow-hdr-sync.py` reads the monitor's paper-white and peak
@@ -86,7 +100,7 @@ runtime on every launch, which breaks Warcraft III.
 ```sh
 systemctl --user disable --now battlenet-resume-watch.service
 rm ~/.config/systemd/user/battlenet-resume-watch.service ~/.local/share/applications/battlenet-hdr.desktop
-rm ~/.local/bin/{battlenet-common.sh,battlenet-hdr.sh,battlenet-resume-watch.sh,wine-sd-fix.py,wow-hdr-sync.py}
+rm ~/.local/bin/{battlenet-common.sh,battlenet-hdr.sh,battlenet-resume-watch.sh,openbnet-wrap.sh,wine-sd-fix.py,wow-hdr-sync.py}
 rm -r ~/.config/battlenet-linux     # the prefix in ~/Games/battlenet is left alone
 rm -rf ~/.local/share/umu-launcher ~/.local/bin/umu-run   # only if install.sh put umu there
 ```
