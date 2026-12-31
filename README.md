@@ -9,6 +9,7 @@ running it day to day, each explained in [docs/troubleshooting.md](docs/troubles
 |---|---|
 | `bin/battlenet-hdr.sh` | Launcher. Sets up Proton (Wayland, HDR, monitor, obs-vkcapture), clears dead sessions (including ones left dead by a VPN/network change) so a click never hangs, fixes read-only game files, syncs WoW HDR brightness, optionally pins CPUs, then `umu-run`s Battle.net. |
 | `bin/battlenet-resume-watch.sh` + user service | After a long suspend or a network change (VPN on/off), restarts Battle.net (its connections go stale under Wine). Only notifies if a game is open. |
+| `bin/battlenet-proton.sh` + weekly user timer | Updates GE-Proton with a way back (see below). The timer only notifies. |
 | `bin/wine-sd-fix.py` | Strips stale Wine security descriptors (`user.wine.sd` xattr) that make files flip to read-only, so WoW addon settings and Config.wtf actually save. |
 | `bin/wow-hdr-sync.py` | Pins WoW's HDR paper-white / peak nits to what KDE uses, so HDR doesn't look dark. |
 | `bin/openbnet-wrap.sh` | Applies the same settings and fixes to games started from OpenBattlenet (see below). |
@@ -71,6 +72,19 @@ downloading again:
 **Don't** launch this prefix through Lutris: it re-links ~90 d3dcompiler/d3dx DLLs to its own
 runtime on every launch, which breaks Warcraft III.
 
+## Updating
+
+- **GE-Proton**: `battlenet-proton.sh` shows the current and the latest version, and the changelog
+  lines about Battle.net and its games. With Battle.net closed, `battlenet-proton.sh update` downloads
+  and verifies the new version, saves the prefix's Wine files, and switches the config to it;
+  `battlenet-proton.sh rollback` undoes that. A release is only offered after 7 days as the latest
+  (`BNET_PROTON_MIN_AGE`), because broken ones are usually replaced within days; `update --now` or
+  `update GE-Proton11-20` skips the wait. Nothing is ever switched automatically.
+  Don't go back by editing `PROTONPATH` alone: the older Proton would run on the newer one's Wine files.
+  Old versions stay in `~/.local/share/Steam/compatibilitytools.d` (~1.6 GB each) until you delete them.
+- **Battle.net and the games** update themselves. **umu-launcher** comes with the distro's updates.
+- **This repo**: `git pull && ./install.sh`.
+
 ## With OpenBattlenet (experimental)
 
 [OpenBattlenet](https://github.com/GloriousEggroll/openbnet) is an unofficial client that starts the
@@ -98,9 +112,9 @@ Keep only one of the two clients open at a time; both update the same game folde
 ## Uninstall
 
 ```sh
-systemctl --user disable --now battlenet-resume-watch.service
-rm ~/.config/systemd/user/battlenet-resume-watch.service ~/.local/share/applications/battlenet-hdr.desktop
-rm ~/.local/bin/{battlenet-common.sh,battlenet-hdr.sh,battlenet-resume-watch.sh,openbnet-wrap.sh,wine-sd-fix.py,wow-hdr-sync.py}
+systemctl --user disable --now battlenet-resume-watch.service battlenet-proton-check.timer
+rm ~/.config/systemd/user/battlenet-{resume-watch.service,proton-check.service,proton-check.timer} ~/.local/share/applications/battlenet-hdr.desktop
+rm ~/.local/bin/{battlenet-common.sh,battlenet-hdr.sh,battlenet-resume-watch.sh,battlenet-proton.sh,openbnet-wrap.sh,wine-sd-fix.py,wow-hdr-sync.py}
 rm -r ~/.config/battlenet-linux     # the prefix in ~/Games/battlenet is left alone
 rm -rf ~/.local/share/umu-launcher ~/.local/bin/umu-run   # only if install.sh put umu there
 ```

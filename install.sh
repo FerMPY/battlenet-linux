@@ -1,8 +1,8 @@
 #!/bin/bash
 # Install battlenet-linux for the current user.
-#   ./install.sh              symlink scripts into ~/.local/bin, install menu entry + resume watcher
+#   ./install.sh              symlink scripts into ~/.local/bin, install menu entry, resume watcher + GE-Proton check
 #   ./install.sh --copy       copy instead of symlink (repo can be deleted afterwards)
-#   ./install.sh --no-enable  install the watcher unit but do not enable/start it
+#   ./install.sh --no-enable  install the units but do not enable/start them
 #   ./install.sh --yes        install missing dependencies without asking
 #   ./install.sh --no-deps    never install dependencies, only warn about them
 # Missing dependencies (umu-run, python3, gdbus) are offered for install: from the
@@ -134,7 +134,7 @@ ls -d "$HOME"/.local/share/Steam/compatibilitytools.d/GE-Proton* >/dev/null 2>&1
 have kscreen-doctor || say "note: kscreen-doctor (KDE) not found: set WOW_HDR_PAPER_NITS/WOW_HDR_PEAK_NITS in the config for WoW HDR brightness"
 
 # --- scripts -----------------------------------------------------------------
-for f in battlenet-common.sh battlenet-hdr.sh openbnet-wrap.sh battlenet-resume-watch.sh wine-sd-fix.py wow-hdr-sync.py; do
+for f in battlenet-common.sh battlenet-hdr.sh openbnet-wrap.sh battlenet-resume-watch.sh battlenet-proton.sh wine-sd-fix.py wow-hdr-sync.py; do
     place "$REPO/bin/$f" "$BIN/$f"
 done
 say "scripts -> $BIN ($MODE)"
@@ -165,6 +165,16 @@ if [ "$ENABLE" = 1 ]; then
     say "resume watcher enabled (journalctl --user -u battlenet-resume-watch)"
 else
     say "resume watcher installed, not enabled: systemctl --user enable --now battlenet-resume-watch.service"
+fi
+
+# --- weekly GE-Proton check (only notifies) ------------------------------------
+for u in battlenet-proton-check.service battlenet-proton-check.timer; do
+    render "$REPO/systemd/$u" "$UNITS/$u" ""
+done
+if [ "$ENABLE" = 1 ]; then
+    systemctl --user daemon-reload
+    systemctl --user enable --now battlenet-proton-check.timer
+    say "GE-Proton check enabled (weekly, notifies only; update with battlenet-proton.sh update)"
 fi
 
 say "done. Launch \"Battle.net (Wayland HDR)\" from the menu, or $BIN/battlenet-hdr.sh"

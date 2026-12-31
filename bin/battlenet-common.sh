@@ -28,7 +28,9 @@ BNET_EXE="$WINEPREFIX/drive_c/Program Files (x86)/Battle.net/Battle.net Launcher
 # "C:/..."), so a shell or script whose command line merely contains the exe
 # name (an install script, a grep, a wait loop) can never match.
 BNL_PAT_CLIENT='^[A-Za-z]:[\\/].*Battle\.net\.exe'
-BNL_PAT_GAME='^[A-Za-z]:[\\/].*(Wow[A-Z]*|Warcraft III|SC2_x64)\.exe'
+# Games: Wow.exe (retail, Forever; "WoW.exe" in some configs), WowClassic.exe (Classic, Era,
+# Anniversary), WowB/WowT/WowClassicB... (beta/PTR). Not helpers like WowVoiceProxy.exe.
+BNL_PAT_GAME='^[A-Za-z]:[\\/].*[\\/](Wow(Classic)?[A-Z]?|WoW|Warcraft III|SC2(_x64)?)\.exe'
 BNL_PAT_UMU='^[^ ]*python[^ ]*( -[^ ]+)* [^ ]*umu-run .*Battle\.net Launcher\.exe'
 
 # wineserver PIDs belonging to this prefix only (other Proton games keep theirs).

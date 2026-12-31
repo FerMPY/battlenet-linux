@@ -1,0 +1,6 @@
+[Unit]
+Description=Check for a new GE-Proton for Battle.net (notifies only)
+
+[Service]
+Type=oneshot
+ExecStart=@BIN@/battlenet-proton.sh check

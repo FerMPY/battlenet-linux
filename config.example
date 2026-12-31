@@ -7,7 +7,7 @@
 WINEPREFIX="${WINEPREFIX:-$HOME/Games/battlenet}"
 
 # Proton build. Empty = newest GE-Proton* in ~/.local/share/Steam/compatibilitytools.d,
-# or "GE-Proton" to let umu download the latest one.
+# or "GE-Proton" to let umu download the latest one. `battlenet-proton.sh update` rewrites this line.
 PROTONPATH="${PROTONPATH:-}"
 
 # Wine's native Wayland driver and HDR passthrough (set to 0 on X11 / SDR monitors).
@@ -35,3 +35,6 @@ MANGOHUD="${MANGOHUD:-}"
 
 # Restart Battle.net after a suspend at least this long (seconds); see battlenet-resume-watch.
 BNET_RESUME_MIN_GAP="${BNET_RESUME_MIN_GAP:-180}"
+
+# battlenet-proton.sh offers a GE-Proton release only after this many days as the latest one.
+BNET_PROTON_MIN_AGE="${BNET_PROTON_MIN_AGE:-7}"
