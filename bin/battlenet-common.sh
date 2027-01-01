@@ -42,7 +42,7 @@ BNL_PAT_UMU='^[^ ]*python[^ ]*( -[^ ]+)* [^ ]*umu-run .*Battle\.net Launcher\.ex
 # Battle.net starting: the launcher script itself, then umu-run, then Proton's first Windows process.
 BNL_PAT_SCRIPT='^[^ ]*bash .*/battlenet-hdr\.sh$'
 # A `battlenet-session.sh play` still waiting to start its game.
-BNL_PAT_PLAY='^[^ ]*bash /[^;&|]*/battlenet-session\.sh play [A-Za-z0-9_-]+$'
+BNL_PAT_PLAY='^[^ ]*bash /[^;&|]*/battlenet-session\.sh (play|account) [A-Za-z0-9_-]+$'
 BNL_PAT_WINE='^[A-Za-z]:\\windows\\system32\\umu\.exe .*Battle\.net Launcher\.exe'
 
 # Seconds since the oldest process matching $1 started; fails if there is none.
@@ -71,6 +71,34 @@ bnl_umu_fast() {
         export UMU_HTTP_TIMEOUT=0.001 UMU_HTTP_RETRIES=0
     else
         mkdir -p "$(dirname "$stamp")" && touch "$stamp"
+    fi
+}
+
+# Call a method of KWin's script interface (KDE). Fails on other desktops.
+bnl_kwin() {
+    local path=$1 method=$2; shift 2
+    command -v gdbus >/dev/null && gdbus call --session --timeout 3 --dest org.kde.KWin \
+        --object-path "$path" --method "org.kde.kwin.$method" "$@" 2>/dev/null
+}
+
+# Load ("on") or unload ("off") bin/NAME.js in KWin; does nothing on other desktops.
+#   battlenet-hide  keep Battle.net's window down while a game starts and ends
+#   battlenet-wait  loaded until the game's window shows
+bnl_kwin_script() {
+    local id
+    bnl_kwin /Scripting Scripting.unloadScript "$1" >/dev/null || return 0
+    [ "$2" = on ] || return 0
+    id=$(bnl_kwin /Scripting Scripting.loadScript "$BNL_BIN_DIR/$1.js" "$1")
+    [[ "$id" =~ ^\(([0-9]+), ]] && bnl_kwin "/Scripting/Script${BASH_REMATCH[1]}" Script.run >/dev/null
+    return 0
+}
+
+# Is the running game still loading, without a window? Other desktops can't tell, so there it is a guess.
+bnl_game_loading() {
+    local age loaded
+    age=$(bnl_age "$BNL_PAT_GAME") && [ "$age" -lt 90 ] || return 1
+    if loaded=$(bnl_kwin /Scripting Scripting.isScriptLoaded battlenet-wait); then [ "$loaded" = "(true,)" ]
+    else [ "$age" -lt 15 ]
     fi
 }
 

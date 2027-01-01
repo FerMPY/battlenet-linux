@@ -142,7 +142,7 @@ ls -d "$HOME"/.local/share/Steam/compatibilitytools.d/GE-Proton* >/dev/null 2>&1
 have kscreen-doctor || say "note: kscreen-doctor (KDE) not found: set WOW_HDR_PAPER_NITS/WOW_HDR_PEAK_NITS in the config for WoW HDR brightness"
 
 # --- scripts -----------------------------------------------------------------
-for f in battlenet-common.sh battlenet-hdr.sh openbnet-wrap.sh battlenet-resume-watch.sh battlenet-proton.sh battlenet-session.sh battlenet-games.py battlenet-launcher.py wine-sd-fix.py wow-hdr-sync.py; do
+for f in battlenet-common.sh battlenet-hdr.sh openbnet-wrap.sh battlenet-resume-watch.sh battlenet-proton.sh battlenet-session.sh battlenet-hide.js battlenet-wait.js battlenet-games.py battlenet-launcher.py wine-sd-fix.py wow-hdr-sync.py; do
     place "$REPO/bin/$f" "$BIN/$f"
 done
 say "scripts -> $BIN ($MODE)"

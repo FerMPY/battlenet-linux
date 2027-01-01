@@ -1,7 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0" stop-color="#3b6fd8"/><stop offset="1" stop-color="#1c3a86"/></linearGradient></defs>
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#g)"/>
-  <ellipse cx="32" cy="32" rx="22" ry="9" transform="rotate(-28 32 32)" fill="none" stroke="#a9c8ff" stroke-width="3"/>
-  <path d="M26 21.5v21a1.5 1.5 0 0 0 2.3 1.3l16-10.5a1.5 1.5 0 0 0 0-2.6l-16-10.5A1.5 1.5 0 0 0 26 21.5z" fill="#fff"/>
+  <defs>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe9ab"/><stop offset=".5" stop-color="#dca03c"/><stop offset="1" stop-color="#8f5719"/></linearGradient>
+    <linearGradient id="lip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7a4814"/><stop offset="1" stop-color="#f6cf78"/></linearGradient>
+    <radialGradient id="well" cx=".5" cy=".45" r=".6"><stop offset="0" stop-color="#2a56a8"/><stop offset=".6" stop-color="#132a63"/><stop offset="1" stop-color="#0a1330"/></radialGradient>
+  </defs>
+  <path d="M32 .5l7 7H25zM32 63.500l-7-7h14zM.5 32l7-7v14zM63.500 32l-7 7V25z" fill="url(#rim)"/>
+  <circle cx="32" cy="32" r="28" fill="url(#rim)"/>
+  <circle cx="32" cy="32" r="24" fill="url(#lip)"/>
+  <circle cx="32" cy="32" r="22.500" fill="url(#well)"/>
+  <g stroke-width=".4" stroke-linejoin="round">
+    <path d="M22.500 15.500L50 32H32z" fill="#d9f7ff" stroke="#d9f7ff"/>
+    <path d="M22.500 48.500L50 32H32z" fill="#3b8ff2" stroke="#3b8ff2"/>
+    <path d="M22.500 15.500L32 32L22.500 48.500z" fill="#7fd0ff" stroke="#7fd0ff"/>
+  </g>
 </svg>

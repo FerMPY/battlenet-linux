@@ -98,6 +98,11 @@ Battle.net minimized, and the one that minimizes it when a game is launched. In
 "GameLaunchWindowBehavior": "1",
 ```
 
+That still leaves it on screen for some seconds before the game runs, and it comes back when the
+game ends. On KDE the scripts load `battlenet-hide.js` into KWin, which minimizes it at once in
+both cases (launcher setting "Keep Battle.net hidden"). If no game comes up within 70 seconds, it
+shows the window, as Battle.net may be asking something. Other desktops have no such script yet.
+
 ## WoW versions update again and again, to the version they already have
 
 Retail, Classic, Era and Anniversary share one `Data` folder. In the Battle.net Agent's `bc-*.log`:

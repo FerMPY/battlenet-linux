@@ -7,8 +7,10 @@ running it day to day, each explained in [docs/troubleshooting.md](docs/troubles
 
 | Piece | What it does |
 |---|---|
-| `bin/battlenet-launcher.py` | **Battle.net Launcher** window: your installed games with their posters; pick one and it opens Battle.net and starts the game (WoW Classic Era, Anniversary and the old Warcraft III have no start command, so those get selected and you press Play in Battle.net). Battle.net starts without its window; starting a game brings that up for a few seconds, then it minimizes (see "Battle.net's window comes up" in [troubleshooting](docs/troubleshooting.md)). Shows the progress of game updates, and which WoW account a game uses; change that one in Battle.net, which remembers it. Also settings, GE-Proton updates and the log. Only a front end for the scripts below. |
-| `bin/battlenet-session.sh` | Session status/start/stop/log, used by the window. `battlenet-session.sh play wowf` starts a game directly, e.g. for a shortcut. |
+| `bin/battlenet-launcher.py` | **Battle.net Launcher** window: your installed games with their posters; pick one and it opens Battle.net and starts the game (WoW Classic Era, Anniversary and the old Warcraft III have no start command, so those get selected and you press Play in Battle.net). Battle.net starts without its window; on desktops other than KDE, starting a game brings that up for a few seconds (see "Battle.net's window comes up" in [troubleshooting](docs/troubleshooting.md)). Shows the progress of game updates, and which WoW account a game uses; change that one in Battle.net, which remembers it. Also settings, GE-Proton updates and the log. Only a front end for the scripts below. |
+| `bin/battlenet-session.sh` | Session status/start/stop/log, used by the window. `battlenet-session.sh play wowf` starts a game directly. |
+| `bin/battlenet-hide.js` | KWin script (KDE only) that keeps Battle.net's window minimized while a game starts and when it ends. |
+| `bin/battlenet-wait.js` | KWin script (KDE only) that tells the launcher window when the game is on screen; WoW loads for 15 s or more before that. Elsewhere it is a guess. |
 | `bin/battlenet-games.py` | Lists the installed games (`battlenet-session.sh games`) from the files Battle.net keeps in the prefix: names, posters, last played. Downloads nothing. |
 | `bin/battlenet-hdr.sh` | Launcher. Sets up Proton (Wayland, HDR, monitor, obs-vkcapture), clears dead sessions (including ones left dead by a VPN/network change) so a click never hangs, fixes read-only game files, syncs WoW HDR brightness, optionally pins CPUs, then `umu-run`s Battle.net. |
 | `bin/battlenet-resume-watch.sh` + user service | After a long suspend or a network change (VPN on/off), restarts Battle.net (its connections go stale under Wine). Only notifies if a game is open. |
@@ -64,6 +66,9 @@ Existing files are moved to `*.bak-YYYY-MM-DD` before being replaced.
    (`dword:00000090`) under `HKCU\Control Panel\Desktop` with `umu-run regedit` (same env as above).
 4. From now on start it from the **Battle.net Launcher** window, or directly with the
    **Battle.net (Wayland HDR)** menu entry or `battlenet-hdr.sh`.
+   For a shortcut that starts one game directly, copy `bnet-launcher.desktop` in
+   `~/.local/share/applications` and add `--play ID` to its `Exec` line, e.g. `--play wowf` (the
+   IDs are in `battlenet-session.sh games`). The window then closes once the game runs.
 
 **Moving existing game installs in** (from another prefix, Windows disk, or a backup) instead of
 downloading again:

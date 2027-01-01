@@ -43,8 +43,8 @@ WATCHER = "battlenet-resume-watch.service"
 TIMES = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "battlenet-linux/start-times.json"
 # What happens after pressing the button, with typical seconds until this PC's own are known.
 # The numbers of the steps are those of `battlenet-session.sh status`.
-START_STEPS = [("Check game files", 2), ("Get Proton ready", 3), ("Start Battle.net", 3), ("Sign in and open the window", 11)]
-GAME_SECONDS = 7       # Battle.net open -> game running
+START_STEPS = [("Check game files", 2), ("Get Proton ready", 3), ("Start Battle.net", 3), ("Sign in", 11)]
+GAME_STEPS = [("Start {}", 4), ("Load the game", 18)]
 GAME_TIMEOUT = 75
 
 WOW = {"_retail_": "World of Warcraft", "_forever_": "WoW: Forever", "_classic_": "WoW Classic",
@@ -574,6 +574,8 @@ class Launcher(QWidget):
         self.setWindowTitle("Battle.net Launcher")
         self.state, self.stopping, self.took, self.failed = {}, False, None, False
         self.before = None       # state at the last check
+        self.wanted = None       # uid to play as soon as the state is known (--play)
+        self.leave = False       # close this window once that game runs
         self.opening = None      # start_progress() data while Battle.net or a game opens
         self.games, self.game, self.trouble = [], None, ""   # installed; the chosen one; why it didn't start
         self.games_text = None
@@ -586,6 +588,8 @@ class Launcher(QWidget):
         self.play.clicked.connect(self.on_play)
         self.status = QLabel("Checking…", alignment=Qt.AlignmentFlag.AlignCenter, wordWrap=True)
         self.detail = Muted(alignment=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+        self.account = QPushButton(flat=True, visible=False, toolTip="Choose another account in Battle.net")
+        self.account.clicked.connect(self.on_account)
         self.stop = QPushButton("Close Battle.net")
         self.stop.clicked.connect(self.on_stop)
         self.only = QPushButton("Only open Battle.net", visible=False)
@@ -604,6 +608,7 @@ class Launcher(QWidget):
         left.addSpacing(10)
         left.addWidget(self.status)
         left.addWidget(self.detail)
+        left.addWidget(self.account, 0, mid)
         left.addSpacing(6)
         left.addWidget(self.only, 0, mid)
         left.addWidget(self.stop, 0, mid)
@@ -638,7 +643,8 @@ class Launcher(QWidget):
                 (["speedometer", "power-profile-performance", "utilities-system-monitor"],
                  "Performance overlay", "MANGOHUD", "1", "", "Shows FPS and frame times over the game"),
                 (["window-minimize", "view-hidden", "go-down"],
-                 "Keep Battle.net hidden", "BNET_MINIMIZED", "1", "0", "Its window only shows for a moment when a game starts"),
+                 "Keep Battle.net hidden", "BNET_MINIMIZED", "1", "0", "Its window stays out of the way when a game starts or ends" if is_kde() else
+                 "Its window only shows for a moment when a game starts"),
                 (["camera-video", "media-record"],
                  "OBS game capture", "OBS_VKCAPTURE", "1", "", "Lets OBS record the game directly")):
             sw = Switch(text)
@@ -834,6 +840,8 @@ class Launcher(QWidget):
         except ValueError:
             return
         first, self.games_text, self.games = self.games_text is None, text, games
+        if not self.opening and self.state.get("state") == "client":
+            self.trouble = ""   # what it asked for is done: played, updated or another account
         chosen = self.game and self.game["uid"]
         self.shelf.fill(games)
         for c in self.shelf.cards:
@@ -911,8 +919,6 @@ class Launcher(QWidget):
         u = self.updates.get(self.game["uid"])
         if u and u["state"] != "available":
             return self.update_text(u) + (" You can already play; that pauses it." if self.game["ready"] and u["state"] == "running" else "")
-        if self.game["ready"] and self.game["code"] and self.game.get("account"):
-            return f"{otherwise}\nWoW account: {self.game['account']}"
         return ("Battle.net has to update it first." if not self.game["ready"] else
                 otherwise if self.game["code"] else "The button selects it in Battle.net. Press Play there.")
 
@@ -930,13 +936,19 @@ class Launcher(QWidget):
             self.opening["seen"], self.opening["gone"] = True, None
             self.steps.go(max(self.steps.now, int(self.state.get("step", 1)) - 1))
         elif self.opening:
-            if st == "game" or (st == "client" and not self.opening["game"]):
+            if st == "game" and self.state.get("loading") == "1" and self.opening["game"]:
+                self.opening["gone"], self.opening["ran"] = None, True
+                self.steps.go(len(self.steps.names) - 1)
+            elif st == "game" or (st == "client" and not self.opening["game"]):
                 self.end_opening()
+            elif st == "client" and self.opening["ran"]:
+                self.trouble = f"{self.opening['game']} closed while it was loading."
+                self.opening = None
             elif st == "client":
                 self.opening["gone"] = None
-                last = len(self.steps.names) - 1
-                if self.steps.now < last:
-                    self.steps.go(last)
+                start = len(self.steps.names) - len(GAME_STEPS)
+                if self.steps.now < start:
+                    self.steps.go(start)
                 elif time.monotonic() - self.steps.entered > GAME_TIMEOUT:
                     self.trouble = f"{self.opening['game']} didn't start. Look in the Battle.net window: it may be asking something."
                     self.show_bnet()
@@ -965,6 +977,26 @@ class Launcher(QWidget):
                     self.game = c.game
         self.timer.setInterval(self.pace())
         self.refresh()
+        if st == "game":
+            self.wanted = None
+            if self.leave and not self.opening:
+                self.close()
+        elif self.wanted and st in ("stopped", "client", "dead"):
+            self.play_now(self.wanted)
+
+    def play_now(self, uid):
+        """Press the button for this game, for a shortcut that starts it directly."""
+        self.wanted = None
+        card = next((c for c in self.shelf.cards if c.game["uid"] == uid), None)
+        if not card:
+            self.leave = False
+            QMessageBox.warning(self, "Battle.net", "The game of this shortcut isn't installed.")
+        elif not self.opening and not self.busy and not self.stopping:
+            card.setChecked(True)
+            self.choose(card.game)
+            self.on_play()
+            return
+        self.refresh()
 
     def begin_opening(self, game=None, cold=True):
         """game: name of the one to wait for. cold: Battle.net isn't open yet."""
@@ -972,24 +1004,25 @@ class Launcher(QWidget):
             known = [float(x) for x in json.loads(TIMES.read_text())]
         except (OSError, ValueError, TypeError):
             known = []
-        self.opening = {"seen": not cold, "gone": None, "game": game, "cold": cold, "then": "",
-                        "expect": (known if len(known) == len(START_STEPS) else [t for _, t in START_STEPS]) * cold
-                        + [GAME_SECONDS] * bool(game)}
+        expect = [t for _, t in START_STEPS + GAME_STEPS]
+        expect[:len(known)] = known[:len(expect)]   # without the game's steps if only Battle.net was opened so far
+        self.opening = {"seen": not cold, "gone": None, "game": game, "cold": cold, "then": "", "ran": False, "usual": expect,
+                        "expect": expect[0 if cold else len(START_STEPS):None if game else len(START_STEPS)]}
         self.took, self.failed, self.trouble = None, False, ""
         self.gear.setChecked(False)
-        self.steps.begin([n for n, _ in START_STEPS] * cold + ([f"Start {game}"] if game else []))
+        self.steps.begin([n for n, _ in START_STEPS] * cold + [n.format(game) for n, _ in GAME_STEPS if game])
         self.clock.start()
         self.timer.setInterval(self.pace())
 
     def end_opening(self):
-        complete = self.opening["seen"] and self.opening["cold"]
+        complete, usual = self.opening["seen"] and self.opening["cold"], self.opening["usual"]
         self.steps.go(len(self.steps.names))
         self.trouble = self.opening["then"]
         self.took, self.opening = round(self.steps.elapsed()), None
         if complete and self.steps.times[0] and self.steps.times[1]:
             try:
                 TIMES.parent.mkdir(parents=True, exist_ok=True)
-                TIMES.write_text(json.dumps([round(t, 1) for t in self.steps.times[:len(START_STEPS)]]))
+                TIMES.write_text(json.dumps([round(t, 1) or u for t, u in zip(self.steps.times, usual)] + usual[len(self.steps.times):]))
             except OSError:
                 pass   # only the estimate gets worse
 
@@ -1033,7 +1066,7 @@ class Launcher(QWidget):
             title, mode, bad, name = "Connection lost", Orb.RESTART, True, "Restart Battle.net"
             detail = "Your network changed. Press the button to restart Battle.net."
         elif st == "game":
-            title, detail, mode = self.running_name(), "Now playing", Orb.RUNNING
+            title, detail, mode = self.running_name(), "Loading" if self.state.get("loading") == "1" else "Now playing", Orb.RUNNING
             if self.game and self.game["name"] == title and self.game.get("account"):
                 detail += f"\nWoW account: {self.game['account']}"
             waits = [g["name"] for g in self.games if self.updates.get(g["uid"], {}).get("state") == "paused" and g["name"] != title]
@@ -1082,6 +1115,11 @@ class Launcher(QWidget):
         self.gear.setVisible(bool(self.games) and not self.opening and not self.busy)
         update = "newer" in self.proton and self.wait_days() <= 0
         self.gear.setText("Back to games" if self.gear.isChecked() else "Settings (1 update)" if update else "Settings")
+        # Battle.net keeps the account for every game; it can only be changed in its window.
+        self.account.setVisible(mode == Orb.IDLE and bool(self.game and self.game.get("account")) and
+                                not self.opening and not self.busy and not self.stopping)
+        if self.game:
+            self.account.setText(f"Account: {self.game.get('account')} (change)")
         self.log.setVisible(bad or bool(self.trouble) or self.pages.currentIndex() != 2)
         self.only.setText("Show Battle.net" if st in ("client", "game") else "Only open Battle.net")
         self.only.setVisible((bool(self.games) and st == "stopped" or st in ("client", "game")) and
@@ -1123,6 +1161,17 @@ class Launcher(QWidget):
             self.on_started(0 if ok else 1, "")
         else:
             self.run("battlenet-session.sh", ["start"], self.on_started)
+        self.refresh()
+
+    def on_account(self):
+        then = f"Choose the account for {self.game['name']} above the Play button in the Battle.net window. It is kept for the next time."
+        if self.state.get("state") == "client":
+            self.trouble = then
+        else:
+            self.begin_opening()
+            self.opening["then"] = then
+        ok = QProcess.startDetached(str(BIN / "battlenet-session.sh"), ["account", self.game["uid"]])
+        self.on_started(0 if ok else 1, "")
         self.refresh()
 
     def show_bnet(self):
@@ -1278,6 +1327,10 @@ class Launcher(QWidget):
 
 def main():
     app = QApplication(sys.argv)
+    args = app.arguments()[1:]
+    if args and (len(args) != 2 or args[0] != "--play"):
+        sys.exit("usage: battlenet-launcher.py [--play ID]   (see: battlenet-session.sh games)")
+    play = args[1] if args else ""
     app.setApplicationName("Battle.net Launcher")
     app.setDesktopFileName(APP_ID)
     app.setWindowIcon(QIcon.fromTheme(APP_ID, QIcon(str(BIN.parent / "share/bnet-launcher.svg"))))
@@ -1285,14 +1338,22 @@ def main():
     sock = QLocalSocket()
     sock.connectToServer(APP_ID)
     if sock.waitForConnected(300):
+        sock.write(play.encode() + b"\n")
+        sock.waitForBytesWritten(1000)
+        sock.disconnectFromServer()
         return 0
     QLocalServer.removeServer(APP_ID)
     server = QLocalServer()
     server.listen(APP_ID)
     win = Launcher()
+    win.wanted, win.leave = play or None, bool(play)
 
     def front():
-        server.nextPendingConnection().deleteLater()
+        other = server.nextPendingConnection()
+        if other.bytesAvailable() or other.waitForReadyRead(500):
+            win.wanted = bytes(other.readAll()).decode("utf-8", "replace").strip() or None
+            win.poll()
+        other.deleteLater()
         win.showNormal()
         win.raise_()
         win.activateWindow()
