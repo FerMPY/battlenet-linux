@@ -22,11 +22,12 @@ from pathlib import Path
 
 try:
     from PySide6.QtCore import QEvent, QPointF, QProcess, QRectF, QSize, Qt, QTimer
-    from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
+    from PySide6.QtGui import (
+        QColor, QFont, QFontDatabase, QIcon, QImageReader, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF)
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import (
-        QAbstractButton, QApplication, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QMessageBox,
-        QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QStyle, QTextBrowser, QVBoxLayout, QWidget)
+        QAbstractButton, QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout,
+        QLabel, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QStyle, QTextBrowser, QVBoxLayout, QWidget)
 except ImportError as e:
     msg = (f"The launcher window needs PySide6 ({e}). Install python3-pyside6 (Fedora), pyside6 (Arch) or "
            "python3-pyside6.qtwidgets and python3-pyside6.qtnetwork (Debian, Ubuntu).")
@@ -43,6 +44,8 @@ TIMES = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") /
 # What happens after pressing the button, with typical seconds until this PC's own are known.
 # The numbers of the steps are those of `battlenet-session.sh status`.
 START_STEPS = [("Check game files", 2), ("Get Proton ready", 3), ("Start Battle.net", 3), ("Sign in and open the window", 11)]
+GAME_SECONDS = 7       # Battle.net open -> game running
+GAME_TIMEOUT = 75
 
 WOW = {"_retail_": "World of Warcraft", "_forever_": "WoW: Forever", "_classic_": "WoW Classic",
        "_classic_era_": "WoW Classic Era", "_anniversary_": "WoW Anniversary"}
@@ -214,7 +217,7 @@ class Orb(Themed):
     def set(self, mode, progress=None, label=""):
         self.mode, self.progress, self.label = mode, progress, label
         on = mode in (self.IDLE, self.RESTART)
-        if self.hasFocus() and not on:
+        if self.window().focusWidget() is self and not on:
             self.clearFocus()   # else Qt moves it to some other button
         self.setEnabled(on)
         if on and not self.window().focusWidget():
@@ -442,6 +445,111 @@ class Row(QWidget):
             self.toggle.click()
 
 
+class GameCard(Themed):
+    """Poster and name of a game. One is always chosen; the round button plays it."""
+    def __init__(self, game):
+        super().__init__(checkable=True, accessibleName=game["name"], toolTip=game["name"])
+        self.game, self.cache = game, None
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self):
+        h = self.fontMetrics().height()
+        return QSize(h * 7 + 8, round(h * 7 * 1.4) + 8 + round(h * 2.2))   # two lines of text
+
+    def poster(self, size):
+        """Scaled once per size and screen; the top part, which has the logo."""
+        dpr = self.devicePixelRatioF()
+        if not self.cache or self.cache[0] != (size, dpr):
+            pm = QPixmap()
+            if self.game.get("art"):
+                img = QImageReader(self.game["art"]).read()
+                if not img.isNull():
+                    img = img.copy(0, 0, img.width(), min(img.height(), round(img.width() * size.height() / size.width())))
+                    pm = QPixmap.fromImage(img.scaled(size * dpr, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                                      Qt.TransformationMode.SmoothTransformation))
+                    pm.setDevicePixelRatio(dpr)
+            self.cache = (size, dpr), pm
+        return self.cache[1]
+
+    def paintEvent(self, _):
+        bg, fg, acc = self.colors()
+        p, h = self.painter(), self.fontMetrics().height()
+        r = QRectF(4, 4, self.width() - 8, round(h * 7 * 1.4))
+        shape = QPainterPath()
+        shape.addRoundedRect(r, 7, 7)
+        pm = self.poster(r.size().toSize())
+        p.save()
+        p.setClipPath(shape)
+        p.fillRect(r, mix(fg, bg, .12))
+        if not pm.isNull():
+            p.drawPixmap(r.topLeft(), pm)
+        else:
+            f = QFont(self.font())
+            f.setPointSizeF(f.pointSizeF() * 1.3)
+            f.setWeight(QFont.Weight.DemiBold)
+            p.setFont(f)
+            p.setPen(fg)
+            p.drawText(r.adjusted(8, 8, -8, -8), int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), self.game["name"])
+        p.setFont(self.font())
+        if not self.game["ready"]:
+            tag = QRectF(r.left(), r.bottom() - h * 1.5, r.width(), h * 1.5)
+            p.fillRect(tag, acc)
+            p.setPen(readable_on(acc, self.palette()))
+            p.drawText(tag, Qt.AlignmentFlag.AlignCenter, "Needs an update")
+        p.restore()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        if self.isChecked() or self.underMouse() or (self.hasFocus() and self.keyboard):
+            p.setPen(QPen(acc if self.isChecked() else mix(fg, bg, .55), 3 if self.isChecked() else 2))
+            p.drawRoundedRect(r.adjusted(-2, -2, 2, 2), 9, 9)
+        p.setPen(fg if self.isChecked() else mix(fg, bg, .74))
+        p.drawText(QRectF(0, r.bottom() + 5, self.width(), h * 2.1),
+                   int(Qt.AlignmentFlag.AlignHCenter | Qt.TextFlag.TextWordWrap), self.game["name"])
+
+
+class Shelf(QScrollArea):
+    """The games, in as many columns as fit."""
+    def __init__(self):
+        super().__init__(widgetResizable=True, frameShape=QFrame.Shape.NoFrame,
+                         horizontalScrollBarPolicy=Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        inside = QWidget()
+        self.grid = QGridLayout(inside)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(10)
+        self.grid.setVerticalSpacing(10)
+        self.grid.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.setWidget(inside)
+        self.viewport().setAutoFillBackground(False)
+        inside.setAutoFillBackground(False)
+        self.group, self.cards, self.columns = QButtonGroup(self), [], 0
+
+    def fill(self, games):
+        for c in self.cards:
+            self.group.removeButton(c)
+            c.hide()
+            c.deleteLater()
+        self.cards, self.columns = [GameCard(g) for g in games], 0
+        for c in self.cards:
+            self.group.addButton(c)
+        self.arrange()
+
+    def arrange(self):
+        if self.cards:
+            n = max(1, (self.viewport().width() + 10) // (self.cards[0].sizeHint().width() + 10))
+            if n != self.columns:
+                self.columns = n
+                for i, c in enumerate(self.cards):
+                    self.grid.addWidget(c, i // n, i % n)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.arrange()
+
+    def room_for(self, columns, rows):
+        c = self.cards[0].sizeHint() if self.cards else QSize(0, 0)
+        return QSize(columns * (c.width() + 10) - 10, rows * (c.height() + 10) - 10)
+
+
 class Side(QWidget):
     """Left panel, in the color the theme uses behind lists."""
     def paintEvent(self, _):
@@ -453,7 +561,9 @@ class Launcher(QWidget):
         super().__init__()
         self.setWindowTitle("Battle.net Launcher")
         self.state, self.stopping, self.took, self.failed = {}, False, None, False
-        self.opening = None      # start_progress() data while Battle.net opens
+        self.opening = None      # start_progress() data while Battle.net or a game opens
+        self.games, self.game, self.trouble = [], None, ""   # installed; the chosen one; why it didn't start
+        self.games_text = None
         self.proton, self.busy, self.procs = {}, "", set()   # busy: what is being done to GE-Proton
         self.download = None   # 0..1 while GE-Proton downloads
 
@@ -464,10 +574,14 @@ class Launcher(QWidget):
         self.detail = Muted(alignment=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         self.stop = QPushButton("Close Battle.net")
         self.stop.clicked.connect(self.on_stop)
-        log = QPushButton("View log", flat=True)
+        self.only = QPushButton("Only open Battle.net", visible=False)
+        self.only.clicked.connect(lambda: self.open(None))
+        self.gear = QPushButton("Settings", flat=True, checkable=True, visible=False)
+        self.gear.toggled.connect(lambda _: self.refresh())
+        self.log = log = QPushButton("View log", flat=True)
         log.clicked.connect(lambda: self.run("battlenet-session.sh", ["log"], self.show_log))
         mid = Qt.AlignmentFlag.AlignHCenter
-        side = Side()
+        side = self.side = Side()
         left = QVBoxLayout(side)
         left.setContentsMargins(22, 26, 22, 14)
         left.setSpacing(8)
@@ -477,8 +591,10 @@ class Launcher(QWidget):
         left.addWidget(self.status)
         left.addWidget(self.detail)
         left.addSpacing(6)
+        left.addWidget(self.only, 0, mid)
         left.addWidget(self.stop, 0, mid)
         left.addStretch(3)
+        left.addWidget(self.gear, 0, mid)
         left.addWidget(log, 0, mid)
 
         # --- right: GE-Proton
@@ -564,6 +680,8 @@ class Launcher(QWidget):
         self.pages = QStackedWidget()
         self.pages.addWidget(settings)
         self.pages.addWidget(self.steps)
+        self.shelf = Shelf()
+        self.pages.addWidget(self.shelf)
         frame = QVBoxLayout()
         frame.setContentsMargins(28, 24, 28, 18)
         frame.addWidget(self.pages)
@@ -573,12 +691,20 @@ class Launcher(QWidget):
         side.setFixedWidth(self.fontMetrics().height() * 15)
         self.setMinimumWidth(self.fontMetrics().height() * 40)
         self.apply_theme()
-        self.play.setFocus()
+        # Not on the play button: a key meant for another window, typed while this one opens, would start a game.
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setFocus()
 
         self.timer = QTimer(self, interval=3000)
         self.timer.timeout.connect(self.poll)
         self.timer.start()
         self.poll()
+        # Wait for the games (0.3 s) so that the window opens with them and at the right size.
+        try:
+            r = subprocess.run([BIN / "battlenet-session.sh", "games"], capture_output=True, text=True, timeout=5)
+            self.on_games(r.returncode, r.stdout)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
         self.check_proton()
         self.exec("systemctl", ["--user", "is-enabled", WATCHER], self.watch_state)
 
@@ -655,6 +781,7 @@ class Launcher(QWidget):
             self.timer.setInterval(self.pace())
             if self.isActiveWindow():
                 self.poll()
+                self.load_games()
                 self.apply_theme()
         elif e.type() in (QEvent.Type.ApplicationFontChange, QEvent.Type.ThemeChange, QEvent.Type.StyleChange):
             QTimer.singleShot(0, self.apply_theme)
@@ -680,6 +807,55 @@ class Launcher(QWidget):
             self.polling = True
             self.run("battlenet-session.sh", ["status"], self.on_status)
 
+    def load_games(self):
+        self.run("battlenet-session.sh", ["games"], self.on_games)
+
+    def on_games(self, code, text):
+        if code or text == self.games_text:
+            return   # without a list the window works as before: it opens Battle.net
+        try:
+            games = json.loads(text)
+        except ValueError:
+            return
+        first, self.games_text, self.games = self.games_text is None, text, games
+        chosen = self.game and self.game["uid"]
+        self.shelf.fill(games)
+        for c in self.shelf.cards:
+            c.clicked.connect(lambda _=False, g=c.game: self.choose(g))
+            c.installEventFilter(self)   # double click and Enter
+        self.game = next((g for g in games if g["uid"] == chosen), games[0] if games else None)
+        for c in self.shelf.cards:
+            c.setChecked(c.game is self.game)
+        if first and games:
+            # Up to 2 rows of 4 without scrolling.
+            room = self.shelf.room_for(min(4, max(3, len(games))), 2 if len(games) > 4 else 1)
+            self.resize(max(self.width(), self.side.width() + room.width() + 60), max(self.height(), room.height() + 46))
+        self.refresh()
+
+    def choose(self, game):
+        self.game, self.trouble = game, ""
+        self.refresh()
+
+    def eventFilter(self, w, e):
+        if isinstance(w, GameCard) and (e.type() == QEvent.Type.MouseButtonDblClick or (
+                e.type() == QEvent.Type.KeyPress and e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter))):
+            w.click()
+            if self.play.isEnabled():
+                self.on_play()
+            return True
+        return super().eventFilter(w, e)
+
+    def running_name(self):
+        """Name of the game that runs."""
+        exe = self.state.get("game", "").replace("\\", "/").lower()
+        here = [g for g in self.games if exe.startswith(g["dir"].lower() + "/")]
+        return max(here, key=lambda g: len(g["dir"]))["name"] if here else game_name(self.state.get("game", ""))
+
+    def hint(self, otherwise):
+        """What the button does with the chosen game."""
+        return ("Battle.net has to update it first." if not self.game["ready"] else
+                otherwise if self.game["code"] else "The button selects it in Battle.net. Press Play there.")
+
     def pace(self):
         """Milliseconds between status checks."""
         return 500 if self.opening else 3000 if self.isActiveWindow() else 20000
@@ -689,13 +865,21 @@ class Launcher(QWidget):
         self.state = fields(text) if code == 0 else {}
         st = self.state.get("state")
         if st == "starting" and not self.stopping:   # also when it was started from elsewhere
-            if not self.opening:
-                self.begin_opening()
+            if not self.opening or not self.opening["cold"]:   # the latter: an old session is replaced
+                self.begin_opening(self.opening and self.opening["game"])
             self.opening["seen"], self.opening["gone"] = True, None
             self.steps.go(max(self.steps.now, int(self.state.get("step", 1)) - 1))
         elif self.opening:
-            if st in ("client", "game"):
+            if st == "game" or (st == "client" and not self.opening["game"]):
                 self.end_opening()
+            elif st == "client":
+                self.opening["gone"] = None
+                last = len(self.steps.names) - 1
+                if self.steps.now < last:
+                    self.steps.go(last)
+                elif time.monotonic() - self.steps.entered > GAME_TIMEOUT:
+                    self.trouble = f"{self.opening['game']} didn't start. Look in the Battle.net window: it may be asking something."
+                    self.opening = None
             else:
                 # Nothing to see for a moment is normal, right after the click and where one
                 # program hands over to the next; only longer than that is a failure.
@@ -703,35 +887,45 @@ class Launcher(QWidget):
                 self.opening["gone"] = self.opening["gone"] or now
                 if now - self.opening["gone"] > 5:
                     self.opening, self.failed = None, True
+        if st == "game":   # show the one that runs as chosen
+            self.trouble = ""
+            for c in self.shelf.cards:
+                if c.game["name"] == self.running_name():
+                    c.setChecked(True)
+                    self.game = c.game
         self.timer.setInterval(self.pace())
         self.refresh()
 
-    def begin_opening(self):
+    def begin_opening(self, game=None, cold=True):
+        """game: name of the one to wait for. cold: Battle.net isn't open yet."""
         try:
             known = [float(x) for x in json.loads(TIMES.read_text())]
         except (OSError, ValueError, TypeError):
             known = []
-        self.opening = {"seen": False, "gone": None,
-                        "expect": known if len(known) == len(START_STEPS) else [t for _, t in START_STEPS]}
-        self.took, self.failed = None, False
-        self.steps.begin([n for n, _ in START_STEPS])
+        self.opening = {"seen": not cold, "gone": None, "game": game, "cold": cold, "then": "",
+                        "expect": (known if len(known) == len(START_STEPS) else [t for _, t in START_STEPS]) * cold
+                        + [GAME_SECONDS] * bool(game)}
+        self.took, self.failed, self.trouble = None, False, ""
+        self.gear.setChecked(False)
+        self.steps.begin([n for n, _ in START_STEPS] * cold + ([f"Start {game}"] if game else []))
         self.clock.start()
         self.timer.setInterval(self.pace())
 
     def end_opening(self):
-        complete = self.opening["seen"]
-        self.steps.go(len(START_STEPS))
+        complete = self.opening["seen"] and self.opening["cold"]
+        self.steps.go(len(self.steps.names))
+        self.trouble = self.opening["then"]
         self.took, self.opening = round(self.steps.elapsed()), None
         if complete and self.steps.times[0] and self.steps.times[1]:
             try:
                 TIMES.parent.mkdir(parents=True, exist_ok=True)
-                TIMES.write_text(json.dumps([round(t, 1) for t in self.steps.times]))
+                TIMES.write_text(json.dumps([round(t, 1) for t in self.steps.times[:len(START_STEPS)]]))
             except OSError:
                 pass   # only the estimate gets worse
 
     def start_progress(self):
         """(0..1, seconds left) from how long each step usually takes."""
-        expect, now = self.opening["expect"], min(self.steps.now, len(START_STEPS) - 1)
+        expect, now = self.opening["expect"], min(self.steps.now, len(self.opening["expect"]) - 1)
         inside = min(time.monotonic() - self.steps.entered, expect[now] * .95)
         left = sum(expect[now:]) - inside
         return 1 - left / max(sum(expect), 1), left
@@ -747,7 +941,7 @@ class Launcher(QWidget):
         if self.opening:
             part, left = self.start_progress()
             self.play.set(Orb.BUSY, part, secs)
-            late = time.monotonic() - self.steps.entered > self.opening["expect"][min(self.steps.now, 3)] * 1.5 + 5
+            late = time.monotonic() - self.steps.entered > self.opening["expect"][min(self.steps.now, len(self.opening["expect"]) - 1)] * 1.5 + 5
             self.steps.title.setText("This is taking longer than usual" if late else
                                     "Almost there" if left < 3 else f"About {5 * math.ceil(left / 5)} seconds left")
         elif self.busy:
@@ -764,12 +958,17 @@ class Launcher(QWidget):
         elif self.stopping:
             title, detail = "Closing…", ""
         elif self.opening:
-            title, detail = "Opening Battle.net", ""
+            title, detail = self.opening["game"] or "Opening Battle.net", "Starting" if self.opening["game"] else ""
         elif st in ("client", "game") and stale:
             title, mode, bad, name = "Connection lost", Orb.RESTART, True, "Restart Battle.net"
             detail = "Your network changed. Press the button to restart Battle.net."
         elif st == "game":
-            title, detail, mode = game_name(self.state.get("game", "")), "Now playing", Orb.RUNNING
+            title, detail, mode = self.running_name(), "Now playing", Orb.RUNNING
+        elif st == "client" and self.trouble:
+            title, detail, mode = "Battle.net is open", self.trouble, Orb.IDLE if self.game else Orb.RUNNING
+        elif st == "client" and self.game:
+            title, mode, name = self.game["name"], Orb.IDLE, f"Play {self.game['name']}"
+            detail = self.hint("Battle.net is open.")
         elif st == "client":
             title, detail, mode = "Battle.net is open", "Pick a game in its window to play.", Orb.RUNNING
             if self.took:
@@ -783,6 +982,9 @@ class Launcher(QWidget):
         elif st == "stopped" and self.failed:
             title, mode, bad = "Battle.net didn't open", Orb.RESTART, True
             detail = "Press the button to try again, or see the log for the reason."
+        elif st == "stopped" and self.game:
+            title, mode, name = self.game["name"], Orb.IDLE, f"Play {self.game['name']}"
+            detail = self.hint("Opens Battle.net, then the game.")
         elif st == "stopped":
             title, detail, mode = "Ready to play", "Press the button to open Battle.net.", Orb.IDLE
         else:
@@ -797,7 +999,16 @@ class Launcher(QWidget):
         self.detail.setText(detail)
         self.play.setAccessibleName(name)
         self.play.setToolTip(name if mode in (Orb.IDLE, Orb.RESTART) else "")
-        self.pages.setCurrentIndex(1 if self.opening or self.busy else 0)
+        page = 1 if self.opening or self.busy else 2 if self.games and not self.gear.isChecked() else 0
+        if page != self.pages.currentIndex():
+            if self.focusWidget() and self.pages.isAncestorOf(self.focusWidget()):
+                self.focusWidget().clearFocus()   # else Qt moves it to some other button
+            self.pages.setCurrentIndex(page)
+        self.gear.setVisible(bool(self.games) and not self.opening and not self.busy)
+        update = "newer" in self.proton and self.wait_days() <= 0
+        self.gear.setText("Back to games" if self.gear.isChecked() else "Settings (1 update)" if update else "Settings")
+        self.log.setVisible(bad or bool(self.trouble) or self.pages.currentIndex() != 2)
+        self.only.setVisible(bool(self.games) and st == "stopped" and not self.opening and not self.busy and not self.stopping)
         if self.opening or self.busy:
             self.show_progress()
         else:
@@ -813,9 +1024,29 @@ class Launcher(QWidget):
         QTimer.singleShot(0, self.fit)
 
     def on_play(self):
-        self.begin_opening()
+        st = self.state.get("state")
+        broken = st == "dead" or st in ("client", "game") and self.state.get("stale") == "1"
+        self.open(None if broken else self.game)
+
+    def open(self, game):
+        """Open Battle.net and, if given, the game."""
+        # Without an update or a start code it can only be selected, so there is nothing to wait for.
+        starts, warm = game and game["ready"] and game["code"], self.state.get("state") == "client"
+        then = "" if starts or not game else (
+            f"Press Play in the Battle.net window to start {game['name']}." if game["ready"] else
+            f"{game['name']} needs an update first. Continue in the Battle.net window.")
+        if starts or not warm:
+            self.begin_opening(game["name"] if starts else None, not warm)
+            self.opening["then"] = then
+        else:
+            self.trouble = then
+        if game:
+            # On its own, so that the game also comes up if this window is closed meanwhile.
+            ok = QProcess.startDetached(str(BIN / "battlenet-session.sh"), ["play", game["uid"]])
+            self.on_started(0 if ok else 1, "")
+        else:
+            self.run("battlenet-session.sh", ["start"], self.on_started)
         self.refresh()
-        self.run("battlenet-session.sh", ["start"], self.on_started)
 
     def on_started(self, code, text):
         if code:
@@ -825,10 +1056,10 @@ class Launcher(QWidget):
 
     def on_stop(self):
         if self.state.get("state") == "game" and not self.ask(
-                "Close the game?", f"{game_name(self.state.get('game', ''))} is open and will be closed too.\n\n"
+                "Close the game?", f"{self.running_name()} is open and will be closed too.\n\n"
                 "Log out in the game first, or recent addon and settings changes are lost.", "Close both"):
             return
-        self.stopping, self.opening, self.took = True, None, None
+        self.stopping, self.opening, self.took, self.trouble = True, None, None, ""
         self.refresh()
         self.run("battlenet-session.sh", ["stop"], self.on_stopped)
 

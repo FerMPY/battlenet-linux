@@ -32,13 +32,16 @@ BNET_EXE="$WINEPREFIX/drive_c/Program Files (x86)/Battle.net/Battle.net Launcher
 # "C:/..."), so a shell or script whose command line merely contains the exe
 # name (an install script, a grep, a wait loop) can never match.
 BNL_PAT_CLIENT='^[A-Za-z]:[\\/].*Battle\.net\.exe'
-# Games: Wow.exe (retail, Forever; "WoW.exe" in some configs), WowClassic.exe (Classic, Era,
-# Anniversary), WowB/WowT/WowClassicB... (beta/PTR). Not helpers like WowVoiceProxy.exe.
-BNL_PAT_GAME='^[A-Za-z]:[\\/].*[\\/](Wow(Classic)?[A-Z]?|WoW|Warcraft III|SC2(_x64)?)\.exe'
+# Games: Wow.exe (retail, Forever), WowClassic.exe (Classic, Era, Anniversary), both also
+# spelled "WoW...", WowB/WowT/WowClassicB... (beta/PTR), and Blizzard's other games. Not helpers
+# like WowVoiceProxy.exe.
+BNL_PAT_GAME='^[A-Za-z]:[\\/].*[\\/](Wo[wW](Classic)?[A-Z]?|Warcraft III|SC2(_x64)?|StarCraft|Diablo I(II(64)?|V)|D2R|Overwatch|Hearthstone|HeroesOfTheStorm(_x64)?)\.exe'
 BNL_PAT_UMU='^[^ ]*python[^ ]*( -[^ ]+)* [^ ]*umu-run .*Battle\.net Launcher\.exe'
 
 # Battle.net starting: the launcher script itself, then umu-run, then Proton's first Windows process.
 BNL_PAT_SCRIPT='^[^ ]*bash .*/battlenet-hdr\.sh$'
+# A `battlenet-session.sh play` still waiting to start its game.
+BNL_PAT_PLAY='^[^ ]*bash /[^;&|]*/battlenet-session\.sh play [A-Za-z0-9_-]+$'
 BNL_PAT_WINE='^[A-Za-z]:\\windows\\system32\\umu\.exe .*Battle\.net Launcher\.exe'
 
 # Seconds since the oldest process matching $1 started; fails if there is none.
@@ -47,12 +50,15 @@ bnl_age() {
     pid=$(pgrep -of "$1") && ps -o etimes= -p "$pid" | tr -d ' ' | grep .
 }
 
-# Has the client that started $1 seconds ago put its window up? It says so in its log.
+# Has the client that started $1 seconds ago put its window up? It says so in its log. There can
+# be newer logs: each command sent to it writes one. The names have the start time, in UTC.
 bnl_client_visible() {
-    local log
-    log=$(find "$WINEPREFIX/drive_c/users/"*/AppData/Local/Battle.net/Logs -maxdepth 1 -name 'battle.net-2*.log' \
-        -newermt "@$(($(date +%s) - $1 - 3))" 2>/dev/null | sort | tail -1)
-    [ -n "$log" ] && grep -q 'Attempting to show main window' "$log"
+    local log since
+    since=$(date -u -d "@$(($(date +%s) - $1 - 3))" +battle.net-%Y%m%dT%H%M%S)
+    for log in "$WINEPREFIX/drive_c/users/"*/AppData/Local/Battle.net/Logs/battle.net-2*.log; do
+        [[ "${log##*/}" > "$since" ]] && grep -q 'Attempting to show main window' "$log" && return 0
+    done
+    return 1
 }
 
 # umu asks Valve for a newer container runtime at every start, often for 3-5 s. Once a day
@@ -131,6 +137,13 @@ bnl_net_stale() {
     [ "$dead" -gt 0 ]
 }
 
+# End `battlenet-session.sh play` runs still waiting to start a game, except PID $1.
+bnl_forget_play() {
+    local p pids
+    pids=$(pgrep -f "$BNL_PAT_PLAY")
+    for p in $pids; do [ "$p" = "$1" ] || kill "$p" 2>/dev/null; done
+}
+
 # Stop every Battle.net session on this prefix (client, games, crash dialogs),
 # except the launcher unit this script runs in. Waits for the wineserver so the
 # next umu-run doesn't block in `wineserver -w`.
@@ -140,6 +153,7 @@ bnl_stop_session() {
     for u in $(bnl_units | grep -vxF "${self_unit:-none}"); do
         systemctl --user stop "$u" 2>/dev/null
     done
+    bnl_forget_play "$$"
     pgrep -f "$BNL_PAT_UMU" | grep -vx "$$" | xargs -r kill 2>/dev/null
     pkill -f "$BNL_PAT_GAME" 2>/dev/null
     pkill -f "$BNL_PAT_CLIENT" 2>/dev/null

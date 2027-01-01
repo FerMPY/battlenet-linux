@@ -7,8 +7,9 @@ running it day to day, each explained in [docs/troubleshooting.md](docs/troubles
 
 | Piece | What it does |
 |---|---|
-| `bin/battlenet-launcher.py` | **Battle.net Launcher** window: start/close Battle.net, update or roll back GE-Proton, change settings, see the log. Only a front end for the scripts below. |
-| `bin/battlenet-session.sh` | Session status/start/stop/log, used by the window. |
+| `bin/battlenet-launcher.py` | **Battle.net Launcher** window: your installed games with their posters; pick one and it opens Battle.net and starts the game (WoW Classic Era, Anniversary and the old Warcraft III have no start command, so those get selected and you press Play in Battle.net). Also settings, GE-Proton updates and the log. Only a front end for the scripts below. |
+| `bin/battlenet-session.sh` | Session status/start/stop/log, used by the window. `battlenet-session.sh play wowf` starts a game directly, e.g. for a shortcut. |
+| `bin/battlenet-games.py` | Lists the installed games (`battlenet-session.sh games`) from the files Battle.net keeps in the prefix: names, posters, last played. Downloads nothing. |
 | `bin/battlenet-hdr.sh` | Launcher. Sets up Proton (Wayland, HDR, monitor, obs-vkcapture), clears dead sessions (including ones left dead by a VPN/network change) so a click never hangs, fixes read-only game files, syncs WoW HDR brightness, optionally pins CPUs, then `umu-run`s Battle.net. |
 | `bin/battlenet-resume-watch.sh` + user service | After a long suspend or a network change (VPN on/off), restarts Battle.net (its connections go stale under Wine). Only notifies if a game is open. |
 | `bin/battlenet-proton.sh` + weekly user timer | Updates GE-Proton with a way back (see below). The timer only notifies. |
@@ -120,7 +121,7 @@ Keep only one of the two clients open at a time; both update the same game folde
 systemctl --user disable --now battlenet-resume-watch.service battlenet-proton-check.timer
 rm ~/.config/systemd/user/battlenet-{resume-watch.service,proton-check.service,proton-check.timer} ~/.local/share/applications/{battlenet-hdr,bnet-launcher}.desktop
 rm ~/.local/share/icons/hicolor/scalable/apps/bnet-launcher.svg
-rm ~/.local/bin/{battlenet-common.sh,battlenet-hdr.sh,battlenet-resume-watch.sh,battlenet-proton.sh,battlenet-session.sh,battlenet-launcher.py,openbnet-wrap.sh,wine-sd-fix.py,wow-hdr-sync.py}
+rm ~/.local/bin/{battlenet-common.sh,battlenet-hdr.sh,battlenet-resume-watch.sh,battlenet-proton.sh,battlenet-session.sh,battlenet-games.py,battlenet-launcher.py,openbnet-wrap.sh,wine-sd-fix.py,wow-hdr-sync.py}
 rm -r ~/.config/battlenet-linux     # the prefix in ~/Games/battlenet is left alone
 rm -rf ~/.local/share/umu-launcher ~/.local/bin/umu-run   # only if install.sh put umu there
 ```
