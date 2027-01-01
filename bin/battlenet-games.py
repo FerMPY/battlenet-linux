@@ -1,13 +1,17 @@
 #!/usr/bin/python3 -I
 """Installed Blizzard games as JSON, for the launcher window:
-   [{"uid", "name", "art", "dir", "played", "ready", "code"}], last played first.
+   [{"uid", "name", "art", "dir", "played", "ready", "code", "account"}], last played first.
+"account" is the WoW account it used last, for people with several; else null.
 "code" makes Battle.net start the game; null if there is none for this version of it.
 With a uid as argument: prints that game's code if it can be played, else nothing.
+With --updates: what Battle.net, which has to be open, is doing about updates:
+   {uid: {"state": "available|waiting|running|paused", "progress": 0..1, "seconds": left or null}}
 
 Only reads what Battle.net itself keeps on disk, nothing is downloaded:
   Agent/product.db        what is installed, where, and whether it can be played
   Battle.net.config       when each game was last played
   Battle.net/Cache        its catalog: names and posters
+  Logs of both programs   updates and WoW accounts; asking Agent itself needs a login that only Battle.net has
 Run it as `battlenet-session.sh games`, which sets WINEPREFIX from the config.
 """
 import glob
@@ -121,15 +125,81 @@ def catalog():
     return out
 
 
+def newest(pattern):
+    return sorted(glob.glob(glob.escape(C) + pattern), key=os.path.basename, reverse=True)
+
+
+def accounts():
+    """{uid: WoW account of its last selection or start}, empty if there is only one account.
+    Battle.net keeps the choice itself in an encrypted file, but logs it."""
+    last, names = {}, set()
+    for p in newest("/users/*/AppData/Local/Battle.net/Logs/battle.net-2*.log"):
+        here, uid = {}, None
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if "GameAccount(WoW:" in line:
+                        m = re.search(r"GameAccount\(WoW:(\w+) .*\bname=([^)]+)\)", line)
+                        if m:
+                            names.add(m[2])
+                            if "New selection for" in line:
+                                here["wow" if m[1] == "retail" else m[1]] = m[2]
+                    elif "LaunchBinary: uid=" in line:
+                        uid = re.search(r"uid=(\w+)", line)[1]
+                    elif "programId=WoW GAME_ACCOUNT=" in line and uid:
+                        here[uid] = re.search(r"GAME_ACCOUNT=(\S+)", line)[1]
+        except OSError:
+            continue
+        last = {**here, **last}
+    return last if len(names) > 1 else {}
+
+
+def updates():
+    games, out = {}, {}
+    for p in newest("/users/*/AppData/Local/Battle.net/Logs/battle.net-2*.log"):
+        # Only what changed is logged, so add it all up. Logs without this are from
+        # commands that were sent to Battle.net.
+        with open(p, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.search(r"\bInstallState \((\w+)\): (.*)", line)
+                if m:
+                    games.setdefault(m[1], {}).update(re.findall(r"\b(currentOperation|currentOperationStatus|installed|progress)=([\w.]+)", m[2]))
+        if games:
+            break
+    names = {"New": "available", "Waiting": "waiting", "Queued": "waiting", "Initializing": "waiting", "Running": "running", "Finalizing": "running", "Paused": "paused"}
+    for uid, g in games.items():
+        if uid not in NOT_GAMES and g.get("installed") == "1" and g.get("currentOperation") == "Update" and g.get("currentOperationStatus") in names:
+            out[uid] = {"state": names[g["currentOperationStatus"]], "progress": 0, "seconds": None}
+    logs = newest("/ProgramData/Battle.net/Agent/Agent.*/Logs/Agent-2*.log")
+    if logs and out:
+        with open(logs[0], "rb") as f:   # an answer is 2-3 kB, one or two a second
+            f.seek(max(0, os.path.getsize(logs[0]) - 400_000))
+            tail = f.read().decode("utf-8", "replace")
+        for uid, answer in re.findall(r"Request GET /update/(\w+) *\r?\nResponse 200 [^{\n]*(\{\r?\n.*?^\})", tail, re.S | re.M):
+            try:
+                a = json.loads(answer)
+                if uid in out:
+                    out[uid]["progress"] = min(1, max(0, float(a.get("progress") or 0)))
+                    out[uid]["seconds"] = int(a.get("estimated_time_in_sec") or 0) or None if out[uid]["state"] == "running" else None
+            except (ValueError, TypeError, AttributeError):
+                pass
+    return out
+
+
 def main():
+    if sys.argv[1:] == ["--updates"]:
+        json.dump(updates(), sys.stdout)
+        return
     try:
         games = list(installed())
     except (OSError, ValueError) as e:
         sys.exit(f"battlenet-games: no list of installed games: {e}")
     played, known, out = last_played(), catalog() if games else {}, []
+    account = accounts() if len(sys.argv) == 1 else {}
     for uid, path, ready in games:
         name, art, code = known.get(uid) or (next((x for x in reversed(path.split("/")) if not re.fullmatch(r"_\w+_", x)), uid), None, None)
-        out.append({"uid": uid, "name": name, "art": art, "dir": path, "played": played.get(uid, 0), "ready": ready, "code": code})
+        out.append({"uid": uid, "name": name, "art": art, "dir": path, "played": played.get(uid, 0), "ready": ready, "code": code,
+                    "account": account.get(uid)})
     if len(sys.argv) > 1:
         print(next((g["code"] or "" for g in out if g["uid"] == sys.argv[1] and g["ready"]), ""))
         return

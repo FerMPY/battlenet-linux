@@ -15,6 +15,7 @@ esac
 : "${PROTON_ENABLE_WAYLAND:=1}"
 : "${PROTON_ENABLE_HDR:=1}"
 : "${BNET_RESUME_MIN_GAP:=180}"
+: "${BNET_MINIMIZED:=1}"
 if [ -z "${PROTONPATH:-}" ]; then
     # Newest GE-Proton installed for Steam; umu also accepts PROTONPATH=GE-Proton (auto-download).
     PROTONPATH=$(ls -1d "$HOME"/.local/share/Steam/compatibilitytools.d/GE-Proton* 2>/dev/null | sort -V | tail -1)

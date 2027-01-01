@@ -36,6 +36,8 @@ def sd_owner_machine(b):
         o = 22
         cnt = b[o + 1]
         subs = struct.unpack_from("<%dI" % cnt, b, o + 8)
+        if subs == (7,):   # S-1-5-7, nobody: left by an update that stopped with BLZBNTAGT00000846
+            return ()
         return tuple(subs[1:3]) if cnt >= 3 and subs[0] == 21 else None
     except Exception:
         return None

@@ -5,12 +5,23 @@
 #                                 3 Battle.net starts, 4 signing in (ends when its window shows)
 #   battlenet-session.sh start    start Battle.net detached from the caller (a systemd user unit if there is systemd)
 #   battlenet-session.sh games    installed games as JSON, see battlenet-games.py
+#   battlenet-session.sh updates  updates of the games in the open Battle.net as JSON, see the same file
 #   battlenet-session.sh play ID  start a game (its "uid" in that list) through Battle.net, opening that first
+#   battlenet-session.sh show     bring up the window of the Battle.net that is open
 #   battlenet-session.sh stop     close Battle.net and any game on this prefix
 #   battlenet-session.sh log      launcher output of the last sessions
 . "$(dirname "$(readlink -f "$0")")/battlenet-common.sh"
 LOG="${XDG_STATE_HOME:-$HOME/.local/state}/battlenet-linux/session.log"   # only used without systemd
 PLAY_LOG="$(dirname "$LOG")/play.log"
+
+# Run a second Battle.net.exe in the open session with these arguments; it passes them on and ends.
+# "runinprefix": Proton must leave the files of the running session alone.
+bnl_send() {
+    bnl_export_env
+    bnl_umu_fast
+    GAMEID="${GAMEID:-umu-default}" PROTON_VERB=runinprefix timeout 60 \
+        umu-run "${BNET_EXE% Launcher.exe}.exe" "$@"
+}
 
 case "${1:-status}" in
     status)
@@ -35,7 +46,7 @@ case "${1:-status}" in
     start)
         # Not every compositor hands its display variables to systemd, so pass them on.
         env_args=()
-        for v in DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE BNL_CONFIG; do
+        for v in DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE BNL_CONFIG BNL_HIDDEN; do
             [ -n "${!v:-}" ] && env_args+=("--setenv=$v=${!v}")
         done
         if bnl_have_systemd; then
@@ -48,6 +59,7 @@ case "${1:-status}" in
             setsid "$BNL_BIN_DIR/battlenet-hdr.sh" >"$LOG" 2>&1 </dev/null &
         ;;
     games) exec "$BNL_BIN_DIR/battlenet-games.py" ;;
+    updates) exec "$BNL_BIN_DIR/battlenet-games.py" --updates ;;
     play)
         [[ "${2:-}" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "usage: battlenet-session.sh play ID (see: battlenet-session.sh games)" >&2; exit 2; }
         bnl_forget_play "$$"   # only the last one asked for
@@ -57,31 +69,36 @@ case "${1:-status}" in
         if pgrep -f "$BNL_PAT_CLIENT" >/dev/null && ! pgrep -f "$BNL_PAT_GAME" >/dev/null && bnl_net_stale; then
             bnl_stop_session   # its connections are dead, the game couldn't log in
         fi
-        pgrep -f "$BNL_PAT_CLIENT" >/dev/null || "$BNL_BIN_DIR/battlenet-session.sh" start || exit 1
-        # Sent any earlier, Battle.net ignores the command.
+        code=$("$BNL_BIN_DIR/battlenet-games.py" "$2")
+        [[ "$code" =~ ^[A-Za-z0-9_]+$ ]] || code=
+        if ! pgrep -f "$BNL_PAT_CLIENT" >/dev/null; then
+            # Without a code the window is needed, to press Play there.
+            hidden=0; [ "$BNET_MINIMIZED" = 1 ] && [ -n "$code" ] && hidden=1
+            BNL_HIDDEN=$hidden "$BNL_BIN_DIR/battlenet-session.sh" start || exit 1
+        fi
+        # Sent any earlier, or given at the start, Battle.net only selects the game. A command does
+        # bring up its window; its own GameLaunchWindowBehavior setting minimizes that once the game runs.
         for _ in $(seq 1 360); do
             age=$(bnl_age "$BNL_PAT_CLIENT") && { [ "$age" -ge 45 ] || bnl_client_visible "$age"; } && break
             age=
             sleep 0.5
         done
         [ -n "$age" ] || { echo "Battle.net didn't open"; exit 1; }
-        # A second Battle.net.exe in the same session hands its command to the first one and ends.
-        # launch_uid only selects the game (and puts its update first); "launch CODE" starts it,
-        # but not every version of a game has a code. Only one command each, so cmd runs it twice,
-        # which is quicker than two containers. "ver" is there because cmd would strip the quotes of a first path.
-        # "runinprefix": Proton must leave the files of the running session alone.
-        exe='C:\Program Files (x86)\Battle.net\Battle.net.exe'
-        cmd=(ver '&' "$exe" "--exec=launch_uid $2")
-        code=$("$BNL_BIN_DIR/battlenet-games.py" "$2")
-        if [[ "$code" =~ ^[A-Za-z0-9_]+$ ]]; then cmd+=('&' "$exe" "--exec=launch $code")
-        else echo "needs an update, or has no start code: only selecting it in Battle.net"
+        # Not ready after all that time: it may be waiting for a sign-in, so don't hide it.
+        bnl_client_visible "$age" || { echo "not signed in yet? showing its window"; bnl_send; }
+        # "launch CODE" starts the game, with the WoW account last chosen for it in Battle.net.
+        # Don't select it with launch_uid before that: this can pick the same game under another
+        # tab, which has an account of its own. Not every version of a game has a code.
+        if [ -n "$code" ]; then cmd="launch $code"
+        else
+            cmd="launch_uid $2"   # only selects it and puts its update first
+            echo "needs an update, or has no start code: only selecting it in Battle.net"
         fi
-        bnl_export_env
-        bnl_umu_fast
-        GAMEID="${GAMEID:-umu-default}" PROTON_VERB=runinprefix timeout 60 \
-            umu-run cmd /c "${cmd[@]}"
+        bnl_send "--exec=$cmd"
+        [ -n "$code" ] || bnl_send
         echo "$(date '+%F %T') sent ($?)"
         ;;
+    show) pgrep -f "$BNL_PAT_CLIENT" >/dev/null && bnl_send ;;
     stop) bnl_stop_session ;;
     log)
         if bnl_have_systemd; then journalctl --user -u 'app-battlenet*' -u 'app-*battlenet*hdr*' -n 300 --no-pager -o short-iso
@@ -89,5 +106,5 @@ case "${1:-status}" in
         fi
         if [ -f "$PLAY_LOG" ]; then echo; echo "--- last game started from the launcher"; cat "$PLAY_LOG"; fi
         ;;
-    *) echo "usage: battlenet-session.sh status|start|games|play ID|stop|log" >&2; exit 2 ;;
+    *) echo "usage: battlenet-session.sh status|start|games|updates|play ID|show|stop|log" >&2; exit 2 ;;
 esac

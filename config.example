@@ -32,6 +32,10 @@ OBS_VKCAPTURE="${OBS_VKCAPTURE:-1}"
 # Frametime overlay. Empty = off.
 MANGOHUD="${MANGOHUD:-}"
 
+# When a game is started from the launcher window (or with `battlenet-session.sh play`), open
+# Battle.net in the system tray, without its window. Also after a reconnect. 0 = show it.
+BNET_MINIMIZED="${BNET_MINIMIZED:-1}"
+
 # Restart Battle.net after a suspend at least this long (seconds); see battlenet-resume-watch.
 BNET_RESUME_MIN_GAP="${BNET_RESUME_MIN_GAP:-180}"
 

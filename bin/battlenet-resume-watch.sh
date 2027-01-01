@@ -69,7 +69,7 @@ restart_client() {
         [ -n "$(bnl_wineservers)" ] || break
         sleep 0.5
     done
-    systemd-run --user --collect --unit="app-battlenet-hdr-$(date +%s)" \
+    systemd-run --user --collect --unit="app-battlenet-hdr-$(date +%s)" --setenv=BNL_HIDDEN="$BNET_MINIMIZED" \
         --description='Battle.net (Wayland HDR)' "$BNL_BIN_DIR/battlenet-hdr.sh"
 }
 

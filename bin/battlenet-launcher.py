@@ -449,7 +449,7 @@ class GameCard(Themed):
     """Poster and name of a game. One is always chosen; the round button plays it."""
     def __init__(self, game):
         super().__init__(checkable=True, accessibleName=game["name"], toolTip=game["name"])
-        self.game, self.cache = game, None
+        self.game, self.cache, self.update_info = game, None, None
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
@@ -492,11 +492,23 @@ class GameCard(Themed):
             p.setPen(fg)
             p.drawText(r.adjusted(8, 8, -8, -8), int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), self.game["name"])
         p.setFont(self.font())
-        if not self.game["ready"]:
-            tag = QRectF(r.left(), r.bottom() - h * 1.5, r.width(), h * 1.5)
-            p.fillRect(tag, acc)
-            p.setPen(readable_on(acc, self.palette()))
-            p.drawText(tag, Qt.AlignmentFlag.AlignCenter, "Needs an update")
+        u = self.update_info or (None if self.game["ready"] else {"state": "available", "progress": 0})
+        if u:
+            tag, part = QRectF(r.left(), r.bottom() - h * 1.5, r.width(), h * 1.5), int(u["progress"] * 100)
+            text = ("Needs an update" if u["state"] == "available" else "Finishing update" if part > 98 else
+                    f"Updating {part}%" if u["state"] == "running" else
+                    f"Paused at {part}%" if u["state"] == "paused" and part else
+                    "Update paused" if u["state"] == "paused" else "Update waiting")
+            # The tag is the progress bar; each part has the text in a color that shows on it.
+            x = tag.left() + tag.width() * (1 if u["state"] == "available" else u["progress"])
+            for area, color in ((QRectF(tag.topLeft(), QPointF(x, tag.bottom())), acc),
+                                (QRectF(QPointF(x, tag.top()), tag.bottomRight()), mix(fg, bg, .2))):
+                p.save()
+                p.setClipRect(area, Qt.ClipOperation.IntersectClip)
+                p.fillRect(area, color)
+                p.setPen(readable_on(color, self.palette()))
+                p.drawText(tag, Qt.AlignmentFlag.AlignCenter, text)
+                p.restore()
         p.restore()
         p.setBrush(Qt.BrushStyle.NoBrush)
         if self.isChecked() or self.underMouse() or (self.hasFocus() and self.keyboard):
@@ -561,9 +573,11 @@ class Launcher(QWidget):
         super().__init__()
         self.setWindowTitle("Battle.net Launcher")
         self.state, self.stopping, self.took, self.failed = {}, False, None, False
+        self.before = None       # state at the last check
         self.opening = None      # start_progress() data while Battle.net or a game opens
         self.games, self.game, self.trouble = [], None, ""   # installed; the chosen one; why it didn't start
         self.games_text = None
+        self.updates, self.asking_updates = {}, False   # by uid, see battlenet-games.py
         self.proton, self.busy, self.procs = {}, "", set()   # busy: what is being done to GE-Proton
         self.download = None   # 0..1 while GE-Proton downloads
 
@@ -575,7 +589,7 @@ class Launcher(QWidget):
         self.stop = QPushButton("Close Battle.net")
         self.stop.clicked.connect(self.on_stop)
         self.only = QPushButton("Only open Battle.net", visible=False)
-        self.only.clicked.connect(lambda: self.open(None))
+        self.only.clicked.connect(lambda: self.show_bnet() if self.state.get("state") in ("client", "game") else self.open(None))
         self.gear = QPushButton("Settings", flat=True, checkable=True, visible=False)
         self.gear.toggled.connect(lambda _: self.refresh())
         self.log = log = QPushButton("View log", flat=True)
@@ -623,11 +637,13 @@ class Launcher(QWidget):
                  "HDR", "PROTON_ENABLE_HDR", "1", "0", "Needs HDR turned on in your display settings"),
                 (["speedometer", "power-profile-performance", "utilities-system-monitor"],
                  "Performance overlay", "MANGOHUD", "1", "", "Shows FPS and frame times over the game"),
+                (["window-minimize", "view-hidden", "go-down"],
+                 "Keep Battle.net hidden", "BNET_MINIMIZED", "1", "0", "Its window only shows for a moment when a game starts"),
                 (["camera-video", "media-record"],
                  "OBS game capture", "OBS_VKCAPTURE", "1", "", "Lets OBS record the game directly")):
             sw = Switch(text)
             cur = read_setting(name)
-            sw.setChecked(cur == on or (cur is None and name == "PROTON_ENABLE_HDR"))
+            sw.setChecked(cur == on or (cur is None and name in ("PROTON_ENABLE_HDR", "BNET_MINIMIZED")))
             sw.toggled.connect(lambda v, n=name, a=on, b=off: self.save(n, a if v else b))
             rows.append(Row(icons, text, sub, sw))
         self.watch = Switch("Reconnect by itself", enabled=False)
@@ -826,11 +842,50 @@ class Launcher(QWidget):
         self.game = next((g for g in games if g["uid"] == chosen), games[0] if games else None)
         for c in self.shelf.cards:
             c.setChecked(c.game is self.game)
+        self.show_updates()
         if first and games:
             # Up to 2 rows of 4 without scrolling.
             room = self.shelf.room_for(min(4, max(3, len(games))), 2 if len(games) > 4 else 1)
             self.resize(max(self.width(), self.side.width() + room.width() + 60), max(self.height(), room.height() + 46))
         self.refresh()
+
+    def load_updates(self):
+        if not self.asking_updates:
+            self.asking_updates = True
+            self.run("battlenet-session.sh", ["updates"], self.on_updates)
+
+    def on_updates(self, code, text):
+        self.asking_updates = False
+        try:
+            new = json.loads(text) if code == 0 and self.state.get("state") in ("client", "game") else {}
+        except ValueError:
+            new = {}
+        if new == self.updates:
+            return
+        ended, self.updates = set(self.updates) - set(new), new
+        if self.game and new.get(self.game["uid"], {}).get("state", "available") != "available":
+            self.trouble = ""   # "needs an update first": it is under way
+        self.show_updates()
+        if ended:
+            self.load_games()   # it can be played now
+        self.refresh()
+
+    def show_updates(self):
+        for c in self.shelf.cards:
+            u = self.updates.get(c.game["uid"])
+            if u != c.update_info:
+                c.update_info = u
+                c.update()
+
+    def update_text(self, u):
+        part = int(u["progress"] * 100)
+        if part > 98:
+            return "Its update is almost done."
+        if u["state"] == "running":
+            left = u["seconds"]
+            return f"Updating: {part}%" + (f", about {max(1, round(left / 60))} min left." if left else ".")
+        return ("Its update is paused" + (f" at {part}%." if part else ".") if u["state"] == "paused" else
+                "Its update is waiting to start.")
 
     def choose(self, game):
         self.game, self.trouble = game, ""
@@ -852,7 +907,12 @@ class Launcher(QWidget):
         return max(here, key=lambda g: len(g["dir"]))["name"] if here else game_name(self.state.get("game", ""))
 
     def hint(self, otherwise):
-        """What the button does with the chosen game."""
+        """What the button does with the chosen game, or its update."""
+        u = self.updates.get(self.game["uid"])
+        if u and u["state"] != "available":
+            return self.update_text(u) + (" You can already play; that pauses it." if self.game["ready"] and u["state"] == "running" else "")
+        if self.game["ready"] and self.game["code"] and self.game.get("account"):
+            return f"{otherwise}\nWoW account: {self.game['account']}"
         return ("Battle.net has to update it first." if not self.game["ready"] else
                 otherwise if self.game["code"] else "The button selects it in Battle.net. Press Play there.")
 
@@ -879,6 +939,7 @@ class Launcher(QWidget):
                     self.steps.go(last)
                 elif time.monotonic() - self.steps.entered > GAME_TIMEOUT:
                     self.trouble = f"{self.opening['game']} didn't start. Look in the Battle.net window: it may be asking something."
+                    self.show_bnet()
                     self.opening = None
             else:
                 # Nothing to see for a moment is normal, right after the click and where one
@@ -887,6 +948,15 @@ class Launcher(QWidget):
                 self.opening["gone"] = self.opening["gone"] or now
                 if now - self.opening["gone"] > 5:
                     self.opening, self.failed = None, True
+        if st in ("client", "game"):
+            self.load_updates()
+        elif self.updates:
+            self.updates = {}
+            self.show_updates()
+        if st != self.before:
+            if "game" in (st, self.before):
+                self.load_games()   # last played, WoW account
+            self.before = st
         if st == "game":   # show the one that runs as chosen
             self.trouble = ""
             for c in self.shelf.cards:
@@ -964,6 +1034,11 @@ class Launcher(QWidget):
             detail = "Your network changed. Press the button to restart Battle.net."
         elif st == "game":
             title, detail, mode = self.running_name(), "Now playing", Orb.RUNNING
+            if self.game and self.game["name"] == title and self.game.get("account"):
+                detail += f"\nWoW account: {self.game['account']}"
+            waits = [g["name"] for g in self.games if self.updates.get(g["uid"], {}).get("state") == "paused" and g["name"] != title]
+            if waits:
+                detail += f"\n\nUpdating {' and '.join(waits)} goes on when you stop playing."
         elif st == "client" and self.trouble:
             title, detail, mode = "Battle.net is open", self.trouble, Orb.IDLE if self.game else Orb.RUNNING
         elif st == "client" and self.game:
@@ -1008,7 +1083,9 @@ class Launcher(QWidget):
         update = "newer" in self.proton and self.wait_days() <= 0
         self.gear.setText("Back to games" if self.gear.isChecked() else "Settings (1 update)" if update else "Settings")
         self.log.setVisible(bad or bool(self.trouble) or self.pages.currentIndex() != 2)
-        self.only.setVisible(bool(self.games) and st == "stopped" and not self.opening and not self.busy and not self.stopping)
+        self.only.setText("Show Battle.net" if st in ("client", "game") else "Only open Battle.net")
+        self.only.setVisible((bool(self.games) and st == "stopped" or st in ("client", "game")) and
+                             not self.opening and not self.busy and not self.stopping)
         if self.opening or self.busy:
             self.show_progress()
         else:
@@ -1047,6 +1124,9 @@ class Launcher(QWidget):
         else:
             self.run("battlenet-session.sh", ["start"], self.on_started)
         self.refresh()
+
+    def show_bnet(self):
+        self.run("battlenet-session.sh", ["show"], lambda code, text: None)
 
     def on_started(self, code, text):
         if code:

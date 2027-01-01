@@ -75,7 +75,7 @@ rename over read-only files, so saves fail silently.
 
 **Fix (automatic).** Every launch runs `wine-sd-fix.py --all-stale` over the game folders: it reads
 this prefix's SID from `system.reg` (`ProfileList`), restores `u+w` on read-only files and strips
-any descriptor owned by a different SID (~0.5 s for 40k files). Files Wine writes fresh have no
+any descriptor owned by a different SID or by nobody, `S-1-5-7` (~0.5 s for 40k files). Files Wine writes fresh have no
 xattr and are fine. Check by hand:
 
 ```sh
@@ -85,6 +85,30 @@ find ~/Games/battlenet/drive_c/Program\ Files*/World\ of\ Warcraft ! -perm -u+w 
 
 Unrelated cause of lost addon changes: WoW only writes SavedVariables on `/reload`, logout or a
 clean exit, so a crashed session loses them.
+
+## Battle.net's window comes up when a game starts
+
+Battle.net only starts a game for a command sent while it is open, and any command brings up its
+window. Two of its own settings (Settings > App) keep it out of the way: the one to launch
+Battle.net minimized, and the one that minimizes it when a game is launched. In
+`Battle.net.config` (edit it only while Battle.net is closed) they are, under `Client`:
+
+```json
+"AutoStartMinimized": "true",
+"GameLaunchWindowBehavior": "1",
+```
+
+## WoW versions update again and again, to the version they already have
+
+Retail, Classic, Era and Anniversary share one `Data` folder. In the Battle.net Agent's `bc-*.log`:
+
+- `Detected truncated resident span in archive N; aborting compaction`, then `needs repair`: a data
+  file is damaged. Use Scan and Repair on one of the versions; it checks the whole folder.
+- No such error, but after one version updates another one misses files (`Loose files check failed`
+  in `Agent-*.log`): cause unknown, Windows players report it too. Updating less helps: turn off
+  automatic updates, or uninstall the versions you don't play.
+
+Don't close Battle.net while it updates.
 
 ## WoW HDR looks dark / washed out
 
