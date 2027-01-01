@@ -21,7 +21,6 @@ PROTON_WAYLAND_MONITOR="${PROTON_WAYLAND_MONITOR:-}"
 # Fixed HDR nits for WoW instead of reading them from KDE (needed on non-KDE desktops).
 #WOW_HDR_PAPER_NITS=203
 #WOW_HDR_PEAK_NITS=1000
-#export WOW_HDR_PAPER_NITS WOW_HDR_PEAK_NITS
 
 # Pin Battle.net + games to these CPUs (taskset list), e.g. one CCD of a dual-CCD Ryzen.
 # Empty = no pinning.
@@ -35,6 +34,9 @@ MANGOHUD="${MANGOHUD:-}"
 
 # Restart Battle.net after a suspend at least this long (seconds); see battlenet-resume-watch.
 BNET_RESUME_MIN_GAP="${BNET_RESUME_MIN_GAP:-180}"
+
+# Upscaler replacement by GE-Proton (see its README) is off; to use one, e.g. FSR4:
+#export PROTON_FSR4_UPGRADE=1
 
 # battlenet-proton.sh offers a GE-Proton release only after this many days as the latest one.
 BNET_PROTON_MIN_AGE="${BNET_PROTON_MIN_AGE:-7}"

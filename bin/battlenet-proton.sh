@@ -76,7 +76,9 @@ install_version() {  # download + verify VERSION unless installed; sets NEWPATH
     echo "Downloading $name (about 600 MB)..."
     curl -fL --progress-bar -o "$tmp/$name.tar.gz" "$url/$name.tar.gz" || die "download of $name failed"
     curl -fsSL -o "$tmp/$name.sha512sum" "$url/$name.sha512sum" || die "download of the checksum failed"
+    echo "Verifying..."
     (cd "$tmp" && sha512sum -c --quiet "$name.sha512sum") || die "checksum mismatch, not installing $name"
+    echo "Unpacking..."
     mkdir "$tmp/x"
     tar -xzf "$tmp/$name.tar.gz" -C "$tmp/x" || die "unpacking $name failed"
     set -- "$tmp"/x/*
@@ -129,6 +131,19 @@ openbnet_note() {
     fi
 }
 
+# For the launcher window: key=value lines, then one "change=" line per change.
+cmd_porcelain() {
+    echo "current=$(ver "$CURRENT")"
+    if [ -f "$BACKUP/protonpath" ]; then echo "rollback=$(ver "$(cat "$BACKUP/protonpath")")"; fi
+    case "$CURRENT" in /*) ;; *) echo auto=1; return ;; esac   # umu picks the version at every start
+    fetch_latest
+    echo "latest=$LATEST"; echo "age=$AGE"; echo "min_age=$MIN_AGE"
+    if newer "$LATEST" "$(ver "$CURRENT")"; then
+        echo newer=1
+        show_changes "$(ver "$CURRENT")" "$LATEST" | sed 's/^  /change=/'
+    fi
+}
+
 cmd_status() {
     echo "Current: $(ver "$CURRENT")"
     if [ -f "$BACKUP/protonpath" ]; then echo "Rollback: $(ver "$(cat "$BACKUP/protonpath")")"; fi
@@ -144,11 +159,12 @@ cmd_status() {
 
 cmd_check() {
     local seen="$STATE/proton-notified"
+    case "$CURRENT" in /*) ;; *) echo "PROTONPATH=$CURRENT: umu updates it by itself"; return ;; esac
     fetch_latest
     if ! newer "$LATEST" "$(ver "$CURRENT")"; then echo "up to date ($(ver "$CURRENT"))"; return; fi
     if [ "$AGE" -lt "$MIN_AGE" ]; then echo "$LATEST is $AGE days old, waiting for $MIN_AGE"; return; fi
     if [ "$(cat "$seen" 2>/dev/null)" = "$LATEST" ]; then echo "$LATEST: already notified"; return; fi
-    bnl_notify "$LATEST is ready (you have $(ver "$CURRENT")). Close Battle.net and run: battlenet-proton.sh update"
+    bnl_notify "$LATEST is ready (you have $(ver "$CURRENT")). Update it from Battle.net Launcher, or run: battlenet-proton.sh update"
     mkdir -p "$STATE" && echo "$LATEST" > "$seen"
 }
 
@@ -171,6 +187,7 @@ cmd_update() {
     set_config "$CURRENT" || die "cannot write $BNL_CONFIG"
     install_version "$want"
     require_closed   # it may have been started during the download
+    echo "Saving the current Windows files..."
     snapshot "$BACKUP.new" || die "saving the prefix's Wine files failed; nothing changed"
     rm -rf "$BACKUP" && mv -T "$BACKUP.new" "$BACKUP" || die "saving the prefix's Wine files failed; nothing changed"
     set_config "$NEWPATH" || die "cannot write $BNL_CONFIG"
@@ -185,7 +202,9 @@ cmd_rollback() {
     [ -f "$BACKUP/protonpath" ] || die "nothing to roll back to"
     prev=$(cat "$BACKUP/protonpath")
     case "$prev" in /*) [ -x "$prev/proton" ] || die "$prev is no longer installed; reinstall it first" ;; esac
+    echo "Saving the current Windows files..."
     snapshot "$BACKUP.new" || die "saving the current Wine files failed; nothing changed"
+    echo "Restoring the Windows files of $(ver "$prev")..."
     restore "$BACKUP" || die "restoring failed; the saved files are still in $BACKUP"
     set_config "$prev" || die "cannot write $BNL_CONFIG"
     rm -rf "$BACKUP" && mv -T "$BACKUP.new" "$BACKUP"
@@ -194,7 +213,7 @@ cmd_rollback() {
 }
 
 case "${1:-status}" in
-    status) cmd_status ;;
+    status) if [ "${2:-}" = --porcelain ]; then cmd_porcelain; else cmd_status; fi ;;
     check) cmd_check ;;
     update) cmd_update "${2:-}" ;;
     rollback) cmd_rollback ;;

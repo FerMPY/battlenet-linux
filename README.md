@@ -7,6 +7,8 @@ running it day to day, each explained in [docs/troubleshooting.md](docs/troubles
 
 | Piece | What it does |
 |---|---|
+| `bin/battlenet-launcher.py` | **Battle.net Launcher** window: start/close Battle.net, update or roll back GE-Proton, change settings, see the log. Only a front end for the scripts below. |
+| `bin/battlenet-session.sh` | Session status/start/stop/log, used by the window. |
 | `bin/battlenet-hdr.sh` | Launcher. Sets up Proton (Wayland, HDR, monitor, obs-vkcapture), clears dead sessions (including ones left dead by a VPN/network change) so a click never hangs, fixes read-only game files, syncs WoW HDR brightness, optionally pins CPUs, then `umu-run`s Battle.net. |
 | `bin/battlenet-resume-watch.sh` + user service | After a long suspend or a network change (VPN on/off), restarts Battle.net (its connections go stale under Wine). Only notifies if a game is open. |
 | `bin/battlenet-proton.sh` + weekly user timer | Updates GE-Proton with a way back (see below). The timer only notifies. |
@@ -27,7 +29,9 @@ Classic, Warcraft III: Reforged.
 - GE-Proton: nothing to do. With none in `~/.local/share/Steam/compatibilitytools.d/` umu downloads
   the latest on first launch; pin one with `PROTONPATH` in the config. GE-Proton 11-7 or newer is
   needed for the Warcraft III login fix.
-- `systemd --user` with a desktop that starts `graphical-session.target` (KDE Plasma and GNOME do)
+- Any desktop, Wayland or X11 (on X11 the Wayland driver and HDR switch themselves off).
+  For the reconnect watcher and weekly update check: `systemd --user` with a desktop that starts `graphical-session.target` (KDE Plasma and GNOME do)
+- Optional: PySide6 (`python3-pyside6` on Fedora) for the launcher window
 - Optional: `kscreen-doctor` (KDE) for the HDR brightness sync, `nm-online`, `notify-send`
 
 ## Install
@@ -57,7 +61,8 @@ Existing files are moved to `*.bak-YYYY-MM-DD` before being replaced.
    ```
 3. Optional, for a HiDPI screen: make Battle.net render at 150 %: set `LogPixels` to 144
    (`dword:00000090`) under `HKCU\Control Panel\Desktop` with `umu-run regedit` (same env as above).
-4. From now on start it with the **Battle.net (Wayland HDR)** menu entry or `battlenet-hdr.sh`.
+4. From now on start it from the **Battle.net Launcher** window, or directly with the
+   **Battle.net (Wayland HDR)** menu entry or `battlenet-hdr.sh`.
 
 **Moving existing game installs in** (from another prefix, Windows disk, or a backup) instead of
 downloading again:
@@ -102,7 +107,7 @@ Keep only one of the two clients open at a time; both update the same game folde
 
 - **HDR brightness sync is KDE-only.** `wow-hdr-sync.py` reads the monitor's paper-white and peak
   nits from `kscreen-doctor`. On GNOME, Sway and others, set `WOW_HDR_PAPER_NITS` and
-  `WOW_HDR_PEAK_NITS` in the config to your monitor's values instead, otherwise WoW keeps its own
+  `WOW_HDR_PEAK_NITS` in the config (or in the launcher window) to your monitor's values instead, otherwise WoW keeps its own
   (usually too dark) defaults. HDR itself needs a compositor with Wayland HDR support
   (tested on KDE Plasma 6); on SDR set `PROTON_ENABLE_HDR=0`.
 - Tested on AMD only; NVIDIA is untested.
@@ -113,8 +118,9 @@ Keep only one of the two clients open at a time; both update the same game folde
 
 ```sh
 systemctl --user disable --now battlenet-resume-watch.service battlenet-proton-check.timer
-rm ~/.config/systemd/user/battlenet-{resume-watch.service,proton-check.service,proton-check.timer} ~/.local/share/applications/battlenet-hdr.desktop
-rm ~/.local/bin/{battlenet-common.sh,battlenet-hdr.sh,battlenet-resume-watch.sh,battlenet-proton.sh,openbnet-wrap.sh,wine-sd-fix.py,wow-hdr-sync.py}
+rm ~/.config/systemd/user/battlenet-{resume-watch.service,proton-check.service,proton-check.timer} ~/.local/share/applications/{battlenet-hdr,bnet-launcher}.desktop
+rm ~/.local/share/icons/hicolor/scalable/apps/bnet-launcher.svg
+rm ~/.local/bin/{battlenet-common.sh,battlenet-hdr.sh,battlenet-resume-watch.sh,battlenet-proton.sh,battlenet-session.sh,battlenet-launcher.py,openbnet-wrap.sh,wine-sd-fix.py,wow-hdr-sync.py}
 rm -r ~/.config/battlenet-linux     # the prefix in ~/Games/battlenet is left alone
 rm -rf ~/.local/share/umu-launcher ~/.local/bin/umu-run   # only if install.sh put umu there
 ```

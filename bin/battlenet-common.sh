@@ -20,6 +20,10 @@ if [ -z "${PROTONPATH:-}" ]; then
     PROTONPATH=$(ls -1d "$HOME"/.local/share/Steam/compatibilitytools.d/GE-Proton* 2>/dev/null | sort -V | tail -1)
     : "${PROTONPATH:=GE-Proton}"
 fi
+# X11 session: Wine's Wayland driver has nothing to connect to, and HDR needs it.
+if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -n "${DISPLAY:-}" ]; then
+    PROTON_ENABLE_WAYLAND=0 PROTON_ENABLE_HDR=0
+fi
 export WINEPREFIX PROTONPATH PROTON_ENABLE_WAYLAND PROTON_ENABLE_HDR
 
 BNET_EXE="$WINEPREFIX/drive_c/Program Files (x86)/Battle.net/Battle.net Launcher.exe"
@@ -33,6 +37,36 @@ BNL_PAT_CLIENT='^[A-Za-z]:[\\/].*Battle\.net\.exe'
 BNL_PAT_GAME='^[A-Za-z]:[\\/].*[\\/](Wow(Classic)?[A-Z]?|WoW|Warcraft III|SC2(_x64)?)\.exe'
 BNL_PAT_UMU='^[^ ]*python[^ ]*( -[^ ]+)* [^ ]*umu-run .*Battle\.net Launcher\.exe'
 
+# Battle.net starting: the launcher script itself, then umu-run, then Proton's first Windows process.
+BNL_PAT_SCRIPT='^[^ ]*bash .*/battlenet-hdr\.sh$'
+BNL_PAT_WINE='^[A-Za-z]:\\windows\\system32\\umu\.exe .*Battle\.net Launcher\.exe'
+
+# Seconds since the oldest process matching $1 started; fails if there is none.
+bnl_age() {
+    local pid
+    pid=$(pgrep -of "$1") && ps -o etimes= -p "$pid" | tr -d ' ' | grep .
+}
+
+# Has the client that started $1 seconds ago put its window up? It says so in its log.
+bnl_client_visible() {
+    local log
+    log=$(find "$WINEPREFIX/drive_c/users/"*/AppData/Local/Battle.net/Logs -maxdepth 1 -name 'battle.net-2*.log' \
+        -newermt "@$(($(date +%s) - $1 - 3))" 2>/dev/null | sort | tail -1)
+    [ -n "$log" ] && grep -q 'Attempting to show main window' "$log"
+}
+
+# umu asks Valve for a newer container runtime at every start, often for 3-5 s. Once a day
+# is enough, so otherwise let that request fail at once: umu then uses what is installed.
+bnl_umu_fast() {
+    local stamp="${XDG_STATE_HOME:-$HOME/.local/state}/battlenet-linux/runtime-check"
+    [ -d "$PROTONPATH" ] && [ -z "${UMU_HTTP_TIMEOUT:-}${UMU_HTTP_RETRIES:-}" ] || return 0
+    if [ -n "$(find "$stamp" -mmin -1440 2>/dev/null)" ]; then
+        export UMU_HTTP_TIMEOUT=0.001 UMU_HTTP_RETRIES=0
+    else
+        mkdir -p "$(dirname "$stamp")" && touch "$stamp"
+    fi
+}
+
 # wineserver PIDs belonging to this prefix only (other Proton games keep theirs).
 bnl_wineservers() {
     # umu sets STEAM_COMPAT_DATA_PATH=<prefix> and WINEPREFIX=<prefix>/pfx/ (a symlink).
@@ -43,6 +77,9 @@ bnl_wineservers() {
             | grep -qxE "(STEAM_COMPAT_DATA_PATH|WINEPREFIX)=$re(/pfx)?/?" && echo "$pid"
     done
 }
+
+# Is there a systemd user session to run units in?
+bnl_have_systemd() { systemctl --user show-environment >/dev/null 2>&1; }
 
 bnl_notify() {
     command -v notify-send >/dev/null && notify-send -a Battle.net "Battle.net" "$1" 2>/dev/null
@@ -138,6 +175,11 @@ bnl_export_env() {
     # obs-vkcapture: lets OBS "Game Capture" grab the Vulkan swapchain. Near-zero cost when OBS is closed.
     [ -n "${OBS_VKCAPTURE:-}" ] && export OBS_VKCAPTURE
     [ -n "${MANGOHUD:-}" ] && export MANGOHUD
+    # GE-Proton fetches a list of upscalers (DLSS, FSR4...) from GitHub at every start, used or
+    # not. Where IPv6 is set up but dead that hangs for 12 s. Skip it unless one is wanted.
+    if [ -z "${PROTONFIXES_DISABLE_UPSCALERS:-}" ] && ! compgen -e | grep -qE '^PROTON_(.*_UPGRADE|USE_OPTISCALER)$'; then
+        export PROTONFIXES_DISABLE_UPSCALERS=1
+    fi
     return 0
 }
 
@@ -154,6 +196,8 @@ bnl_fix_readonly() {
 bnl_sync_hdr() {
     [ "$PROTON_ENABLE_HDR" = 1 ] || return 0
     local hdr_args=()
+    [ -n "${WOW_HDR_PAPER_NITS:-}" ] && export WOW_HDR_PAPER_NITS
+    [ -n "${WOW_HDR_PEAK_NITS:-}" ] && export WOW_HDR_PEAK_NITS
     [ -n "${PROTON_WAYLAND_MONITOR:-}" ] && hdr_args=(--output "$PROTON_WAYLAND_MONITOR")
     "$BNL_BIN_DIR/wow-hdr-sync.py" "${hdr_args[@]}" \
         "$WINEPREFIX/drive_c/Program Files/World of Warcraft/"_*_/WTF/Config.wtf \

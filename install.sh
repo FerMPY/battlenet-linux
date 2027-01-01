@@ -19,6 +19,7 @@ APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 UMU_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/umu-launcher"
 MODE=link ENABLE=1 DEPS=ask
+HAVE_SYSTEMD=1; systemctl --user show-environment >/dev/null 2>&1 || HAVE_SYSTEMD=0
 for a in "$@"; do
     case "$a" in
         --copy) MODE=copy ;;
@@ -125,6 +126,13 @@ if [ ${#missing[@]} -gt 0 ] && [ "$DEPS" != no ]; then
         have umu-run || install_umu_zipapp || true
     fi
 fi
+if ! /usr/bin/python3 -Ic 'import PySide6.QtWidgets, PySide6.QtNetwork' 2>/dev/null; then
+    case "$PM" in
+        dnf) p=python3-pyside6 ;; pacman) p=pyside6 ;; apt-get) p="python3-pyside6.qtwidgets python3-pyside6.qtnetwork" ;; zypper) p=python3-PySide6 ;; *) p= ;;
+    esac
+    { [ "$DEPS" = yes ] && [ -n "$p" ] && pm_install $p; } \
+        || warn "PySide6 not found: the launcher window needs it (${p:-PySide6}); everything else works without"
+fi
 have umu-run || warn "umu-run not found: https://github.com/Open-Wine-Components/umu-launcher/releases"
 have python3 || warn "python3 not found: the launcher's fix-up scripts and umu-run need it"
 have gdbus   || warn "gdbus not found (glib2 tools): the resume watcher needs it"
@@ -134,7 +142,7 @@ ls -d "$HOME"/.local/share/Steam/compatibilitytools.d/GE-Proton* >/dev/null 2>&1
 have kscreen-doctor || say "note: kscreen-doctor (KDE) not found: set WOW_HDR_PAPER_NITS/WOW_HDR_PEAK_NITS in the config for WoW HDR brightness"
 
 # --- scripts -----------------------------------------------------------------
-for f in battlenet-common.sh battlenet-hdr.sh openbnet-wrap.sh battlenet-resume-watch.sh battlenet-proton.sh wine-sd-fix.py wow-hdr-sync.py; do
+for f in battlenet-common.sh battlenet-hdr.sh openbnet-wrap.sh battlenet-resume-watch.sh battlenet-proton.sh battlenet-session.sh battlenet-launcher.py wine-sd-fix.py wow-hdr-sync.py; do
     place "$REPO/bin/$f" "$BIN/$f"
 done
 say "scripts -> $BIN ($MODE)"
@@ -154,7 +162,19 @@ for i in "${XDG_DATA_HOME:-$HOME/.local/share}"/icons/hicolor/*/apps/battlenet.p
 done
 render "$REPO/share/battlenet-hdr.desktop" "$APPS/battlenet-hdr.desktop" "$icon"
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$APPS" 2>/dev/null || true
-say "menu entry -> $APPS/battlenet-hdr.desktop"
+# Not "battlenet-*": KDE names an app's unit after its menu entry, and the launcher
+# treats every app-battlenet* unit as a Battle.net session it may stop.
+ICONS="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+mkdir -p "$ICONS"
+install -m 644 "$REPO/share/bnet-launcher.svg" "$ICONS/bnet-launcher.svg"
+render "$REPO/share/bnet-launcher.desktop" "$APPS/bnet-launcher.desktop" "$icon"
+command -v update-desktop-database >/dev/null && update-desktop-database -q "$APPS" 2>/dev/null || true
+say "menu entries -> $APPS/bnet-launcher.desktop (window), battlenet-hdr.desktop (starts Battle.net directly)"
+
+if [ "$HAVE_SYSTEMD" = 0 ] && [ "$ENABLE" = 1 ]; then
+    ENABLE=0
+    say "note: no systemd user session: no automatic reconnect after sleep and no weekly GE-Proton check"
+fi
 
 # --- resume watcher --------------------------------------------------------------
 render "$REPO/systemd/battlenet-resume-watch.service" "$UNITS/battlenet-resume-watch.service" ""

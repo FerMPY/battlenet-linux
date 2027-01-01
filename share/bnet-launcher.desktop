@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Battle.net Launcher
+Comment=Start Battle.net, update GE-Proton and change settings
+Exec=@BIN@/battlenet-launcher.py
+Icon=bnet-launcher
+Terminal=false
+Categories=Game;
+StartupNotify=true

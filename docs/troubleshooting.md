@@ -19,6 +19,17 @@ Short naps of a few seconds survive; sleeps of hours don't.
 `BNET_RESUME_MIN_GAP` (180 s) if no game is running, and only notifies if one is. By hand:
 `systemctl --user stop 'app-battlenet*'` and launch again.
 
+## Battle.net takes 30 seconds or more to open
+
+**Cause.** Two online checks run before Windows even starts: umu asks Valve for a newer runtime, and
+GE-Proton fetches a list of upscalers (DLSS, FSR4...) from GitHub, used or not. Neither tries IPv4 and
+IPv6 side by side, so where IPv6 is configured but doesn't reach the internet they wait for a timeout:
+about 4 s and 12 s. Check with `curl -6 https://github.github.io`.
+
+**Fix (automatic).** The launcher skips the upscaler list (`PROTONFIXES_DISABLE_UPSCALERS=1`) unless a
+`PROTON_*_UPGRADE` or `PROTON_USE_OPTISCALER` variable is set, and asks for runtime updates once a day.
+The dead IPv6 itself is a router or provider problem and slows down other programs too.
+
 ## Clicking the launcher does nothing (silent hang)
 
 **Cause.** Proton runs `wineserver -w` before starting and waits for any previous wineserver on

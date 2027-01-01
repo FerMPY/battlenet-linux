@@ -72,6 +72,8 @@ bnl_fix_readonly
 # cvars to KDE's SDR brightness / peak (or WOW_HDR_PAPER_NITS / WOW_HDR_PEAK_NITS).
 bnl_sync_hdr
 
+bnl_umu_fast
+
 # --- Optional CPU pinning ----------------------------------------------------
 # e.g. BNET_CPUS=0-7,16-23 keeps Battle.net + games on one CCD of a dual-CCD
 # Ryzen so OBS (pinned to the other CCD) never evicts the game's L3.
